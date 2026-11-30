@@ -36,6 +36,32 @@ Igual que en la minuta IMCE: una vez por computador y nunca dentro del script. A
 También acepta la variable `BCCH_API_token`, o usuario y clave de la API en `BCCH_USER` y `BCCH_PASS`. Si el BCCh
 rechaza la credencial, el script dice de dónde la tomó y cómo corregirla, sin mostrarla.
 
+## Si el cortafuego no deja correr las descargas: macro de Excel
+
+Excel sí puede descargar (igual que la macro `DescargarIPC_INE`), así que la macro hace las descargas y Python corre
+sin red:
+
+1. **Una vez:** abrir `Outputs/IPC_Chile_Proyecciones.xlsx`, *Guardar como* → *Libro de Excel habilitado para
+   macros* (`IPC_Chile_Proyecciones.xlsm`, en la misma carpeta `Outputs`). Alt+F11 → *Archivo* → *Importar
+   archivo…* → `Code/ActualizarProyeccionIPC.bas`. Opcional: un botón asignado a `ActualizarProyeccionIPC`.
+2. **Cada mes** (desde el día de publicación del IPC, el 8): abrir el `.xlsm` y correr `ActualizarProyeccionIPC`.
+   La macro:
+   - descarga lo listado en `Inputs/descargas_macro.csv`: los 3 Excel del IPC del INE (a `Inputs/INE`), las series
+     de la BDE como JSON (a `Inputs/BDE/json`, solo si existen las variables `BCCH_USER` y `BCCH_PASS`; si no, se
+     usan las series anteriores) y las búsquedas de supermercados (a `Inputs/Supermercados/html/AAAA-MM-DD`);
+   - corre `python Code/proyeccion_ipc.py --desde-macro` (sin red; log en `Outputs/temporal/log_macro.txt`), que
+     deja los resultados en `Outputs/temporal/IPC_Chile_Proyecciones_nuevo.xlsx`;
+   - guarda un respaldo del libro en `Outputs/respaldo/` y **pega** cada hoja del script en el libro abierto
+     (fórmulas, valores y formatos desde A1; se vacían las filas que sobran). Las hojas propias y las columnas a la
+     derecha de lo que escribe el script no se tocan. Luego guarda el mismo libro (no lo reemplaza).
+3. Variables opcionales: `PYTHON_IPC` (ruta de `python.exe` si no está en las ubicaciones habituales de Anaconda) y
+   `PROYECCION_IPC_DIR` (carpeta del proyecto, si Excel no la encuentra; si no, la pide una vez y la recuerda).
+
+Para el nowcast de alimentos conviene correr la macro (o solo abrirla y descargar) varias veces en el mes: cada día
+con descarga queda como una foto en `Inputs/Supermercados/AAAA-MM-DD.csv` (los HTML se borran al procesarlos).
+La tabla de precios ENAP está escrita en el script (`ENAP_INFORMES`): se agrega una fila por informe semanal.
+Corriendo Python directamente (sin la macro), el script también pega en el libro existente en vez de reemplazarlo.
+
 ## Modelos
 
 - **Modelo A (agregados, recomendado como central)**: 11 bloques de la partición sin volátiles / volátiles

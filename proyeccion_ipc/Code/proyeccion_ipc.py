@@ -27,6 +27,13 @@ Uso (no hay que editar nada; en Spyder basta F5):
     python proyeccion_ipc.py --sin-descarga  # usa lo ya descargado en Inputs\INE y Inputs\BDE
     python proyeccion_ipc.py --sin-reporte   # sin el HTML (no requiere pandoc)
     python proyeccion_ipc.py --solo-scraping # solo la foto diaria de precios de supermercados (correr todos los días)
+    python proyeccion_ipc.py --desde-macro   # sin red: lo llama la macro de Excel ActualizarProyeccionIPC
+
+Si el cortafuego no deja que Python descargue: usar la macro Code\ActualizarProyeccionIPC.bas desde
+Outputs\IPC_Chile_Proyecciones.xlsm. Excel descarga lo listado en Inputs\descargas_macro.csv (INE, BDE y
+supermercados), corre este script con --desde-macro y pega Outputs\temporal\IPC_Chile_Proyecciones_nuevo.xlsx en el
+libro abierto, conservando las hojas y columnas propias (con respaldo en Outputs\respaldo).
+El libro de Outputs nunca se reemplaza: se pegan las hojas del script en el libro existente (.xlsm si existe).
 
 Credenciales del BCCh (una vez por computador; nunca se escriben en este archivo). API Key Token:
   macOS (consola de Spyder; queda en el Llavero):
@@ -44,6 +51,7 @@ import base64
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -81,7 +89,6 @@ BDE_MENSUAL = [
     ("imacec_sa", "F032.IMC.IND.Z.Z.EP18.Z.Z.1.M", "Imacec desestacionalizado (2018=100)"),
     ("desempleo_sa", "F049.DES.TAS.INE.10.M", "Tasa de desocupación desestacionalizada (%)"),
     ("rem_nom", "G049.RMM.IND.INE23.NE.M", "Índice nominal de remuneraciones (2023=100)"),
-    ("tpm", "F022.TPM.TIN.D001.NO.Z.M", "Tasa de política monetaria (%)"),
     ("tcn", "F073.TCO.PRE.HIST.M", "Dólar observado, promedio mensual"),
     ("tcr", "F073.TCR.IND.199101.M", "Tipo de cambio real (1986=100)"),
     ("brent", "F019.PPB.PRE.41AB.M", "Petróleo Brent (US$/bbl)"),
@@ -105,10 +112,14 @@ BDE_DIARIO = [
 ]
 
 # Archivos del INE (carpeta "Cuadros estadísticos" del IPC); se buscan por título en su API de archivos.
-INE_API = "https://www.ine.gob.cl/estadisticas-por-tema/precios-e-inflacion/indice-de-precios-al-consumidor/getArchivos/"
-INE_CARPETA = "ddd4c6b9-bc01-4fb7-8b28-ebd908780fab"
-INE_ARCHIVOS = {"IPC XLS": "ipc_base2023.xlsx", "IPC Referencial Base 2023 XLS": "ipc_referencial_2023.xlsx",
-                "ANALITICOS XLS": "analiticos_base2023.xlsx"}
+# Cuadros del IPC base 2023 del INE.
+_INE_DOCS = ("https://www.ine.gob.cl/docs/default-source/%C3%ADndice-de-precios-al-consumidor/cuadros-estadisticos/"
+             "base-anual-2023_100/")
+INE_URLS = {   # archivo en Inputs\\INE -> URL estable (sin el parámetro de versión, entrega siempre la última)
+    "ipc_base2023.xlsx": _INE_DOCS + "series-de-tiempo/ipc-xls.xlsx",
+    "ipc_referencial_2023.xlsx": _INE_DOCS + "series-referenciales/ipc-referencial-base-2023-xls.xlsx",
+    "analiticos_base2023.xlsx": _INE_DOCS + "series-de-tiempo/analiticos-xls.xlsx",
+}
 
 # Informes semanales de ENAP (variación del precio mayorista, $/litro, por fecha de vigencia).
 # Recopilados desde la prensa porque enap.cl no es accesible desde el entorno; la fuente de cada fecha está
@@ -320,54 +331,83 @@ def _bde_serie(codigo, desde, cred):
                      dtype=float).dropna()
 
 
-def descargar_bde():
-    """Descarga las series macro y de expectativas a Inputs\\BDE (si una serie falla, se avisa y se sigue)."""
+def _bde_desde_json(nombre):
+    """Serie de la BDE desde el JSON que dejó la macro de Excel (Inputs\\BDE\\json\\<variable>.json)."""
+    ruta = D_BDE / "json" / f"{nombre}.json"
+    crudo = ruta.read_bytes()
+    for cod in ("utf-8-sig", "latin-1"):
+        try:
+            data = json.loads(crudo.decode(cod))
+            break
+        except (UnicodeDecodeError, ValueError):
+            data = None
+    if not data or data.get("Codigo", 0) < 0:
+        raise RuntimeError(f"respuesta de la BDE no válida en {ruta.name}: {(data or {}).get('Descripcion')}")
+    obs = (data.get("Series") or {}).get("Obs") or []
+    return pd.Series({pd.to_datetime(o["indexDateString"], format="%d-%m-%Y"): float(o["value"]) for o in obs
+                      if o.get("value") not in (None, "", "NaN")}, dtype=float).dropna()
+
+
+def descargar_bde(desde_json=False):
+    """Series macro y de expectativas a Inputs\\BDE: por la API (Python) o desde los JSON que bajó la macro de
+    Excel (desde_json=True). Una serie que falla (o sin JSON) conserva sus datos anteriores del CSV."""
     D_BDE.mkdir(parents=True, exist_ok=True)
-    cred = _credenciales()
-    log(f"BDE: credencial {cred['origen']}")
-    out = {}
+    if desde_json:
+        obtener = lambda nombre, cod, desde: _bde_desde_json(nombre)  # noqa: E731
+        log("BDE: archivos JSON descargados por la macro")
+    else:
+        cred = _credenciales()
+        obtener = lambda nombre, cod, desde: _bde_serie(cod, desde, cred)  # noqa: E731
+        log(f"BDE: credencial {cred['origen']}")
+    ruta_cat = D_BDE / "catalogo_bde.csv"
+    cat_prev = pd.read_csv(ruta_cat) if ruta_cat.exists() else pd.DataFrame(columns=["variable"])
+    cats, nuevas, viejas = [], 0, 0
     for frec, lista, desde in [("mensual", BDE_MENSUAL, "1998-12-01"), ("diario", BDE_DIARIO, "2025-01-01")]:
-        series, cat = [], []
+        ruta = D_BDE / f"bde_{frec}.csv"
+        prev = pd.read_csv(ruta, index_col=0, parse_dates=True) if ruta.exists() else pd.DataFrame()
+        series = []
         for nombre, cod, desc in lista:
-            try:
-                s = _bde_serie(cod, desde, cred).rename(nombre)
-            except Exception as e:  # noqa: BLE001
-                texto = f"{type(e).__name__} {e}".lower()
-                if "invalidcredentials" in texto or "invalid username or password" in texto:
-                    sys.exit("El BCCh rechazó la credencial.\n" + _diagnostico_credenciales(cred))
-                log(f"  ❌ BDE {cod}: {e}")
+            s = None
+            if desde_json and not (D_BDE / "json" / f"{nombre}.json").exists():
+                pass                                                  # la macro no la bajó (sin clave del BCCh)
+            else:
+                try:
+                    s = obtener(nombre, cod, desde).rename(nombre)
+                except Exception as e:  # noqa: BLE001
+                    texto = f"{type(e).__name__} {e}".lower()
+                    if not desde_json and ("invalidcredentials" in texto or "invalid username or password" in texto):
+                        sys.exit("El BCCh rechazó la credencial.\n" + _diagnostico_credenciales(cred))
+                    log(f"  ❌ BDE {cod}: {e}")
+            if s is not None and not s.empty:
+                if frec == "mensual":
+                    s.index = s.index.to_period("M").to_timestamp()
+                nuevas += 1
+                cats.append({"variable": nombre, "codigo_bde": cod, "descripcion": desc, "frecuencia": frec,
+                             "desde": s.index.min().date(), "hasta": s.index.max().date()})
+            elif nombre in prev.columns:                              # se mantiene la serie anterior
+                s = prev[nombre].dropna()
+                viejas += 1
+                cats += cat_prev[cat_prev.variable == nombre].to_dict("records")
+            else:
                 continue
-            if s.empty:
-                log(f"  ⚠️ BDE sin datos: {cod}")
-                continue
-            if frec == "mensual":
-                s.index = s.index.to_period("M").to_timestamp()
             series.append(s)
-            cat.append({"variable": nombre, "codigo_bde": cod, "descripcion": desc, "frecuencia": frec,
-                        "desde": s.index.min().date(), "hasta": s.index.max().date()})
-        df = pd.concat(series, axis=1, sort=True)
-        df.index.name = "periodo" if frec == "mensual" else "fecha"
-        df.to_csv(D_BDE / f"bde_{frec}.csv")
-        out[frec] = pd.DataFrame(cat)
-    pd.concat(out.values()).to_csv(D_BDE / "catalogo_bde.csv", index=False)
-    log(f"  ✅ BDE: {len(out['mensual'])} series mensuales y {len(out['diario'])} diarias en {D_BDE}")
+        if series:
+            df = pd.concat(series, axis=1, sort=True)
+            df.index.name = "periodo" if frec == "mensual" else "fecha"
+            df.to_csv(ruta)
+    if cats:
+        pd.DataFrame(cats).to_csv(ruta_cat, index=False)
+    log(f"  {'✅' if nuevas else '⚠️'} BDE: {nuevas} series actualizadas y {viejas} con los datos anteriores en {D_BDE}")
 
 
 def descargar_ine():
     """Descarga los cuadros del IPC base 2023 a Inputs\\INE. Si una descarga falla, conserva el archivo anterior."""
     D_INE.mkdir(parents=True, exist_ok=True)
-    req = urllib.request.Request(INE_API, data=urllib.parse.urlencode({"idFolder": INE_CARPETA}).encode(),
-                                 headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        docs = json.loads(r.read().decode("utf-8"))["documento"]
-    for d in docs:
-        nombre = INE_ARCHIVOS.get(d["Titulo"].strip())
-        if not nombre or "2023" not in d["Url"]:
-            continue
-        url = urllib.parse.quote(d["Url"].replace("http:", "https:"), safe=":/?=&_%.-")
+    for nombre, url in INE_URLS.items():
         destino = D_INE / nombre
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=120) as r:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Cache-Control": "no-cache"})
+            with urllib.request.urlopen(req, timeout=120) as r:
                 contenido = r.read()
             if not contenido.startswith(b"PK"):          # un .xlsx es un zip; si no, es una página de error
                 raise ValueError("la respuesta no es un archivo Excel")
@@ -697,36 +737,96 @@ def _productos_tottus(html):
     return out
 
 
+def _filas_super(html, tienda, cod, fecha):
+    """Productos de una página de búsqueda que calzan con el producto IPC (filtros por nombre)."""
+    _, _, req, excl = next(c for c in CANASTA_SUPER if c[0] == cod)
+    items = _productos_tottus(html) if tienda == "tottus" else _productos_ldjson(html)
+    filas = []
+    for it in items:
+        n = _normalizar(it["nombre"])
+        if cod in SUPER_FRESCOS and not n.startswith(SUPER_FRESCOS[cod]):
+            continue
+        if all(w in n for w in req) and not any(w in n for w in excl):
+            filas.append({"fecha": fecha, "tienda": tienda, "codigo_ipc": cod, **it})
+    return filas
+
+
+def _guardar_foto(filas, fecha, errores):
+    df = pd.DataFrame(filas)
+    if df.empty:
+        log(f"  ⚠️ Supermercados: sin precios para {fecha} ({errores} búsquedas con error).")
+        return df
+    df = df.drop_duplicates(["tienda", "codigo_ipc", "sku"])
+    df.to_csv(D_SUPER / f"{fecha}.csv", index=False)
+    log(f"  ✅ Supermercados: {len(df)} precios de {df.codigo_ipc.nunique()} productos IPC "
+        f"({errores} búsquedas con error) en {D_SUPER / (fecha + '.csv')}")
+    return df
+
+
 def scraping_supermercados():
-    """Foto de precios del día en Inputs\\Supermercados\\AAAA-MM-DD.csv (una búsqueda por producto y tienda)."""
+    """Foto de precios del día en Inputs\\Supermercados\\AAAA-MM-DD.csv (una búsqueda por producto y tienda).
+    Si una tienda no responde a la primera búsqueda, se salta completa."""
     D_SUPER.mkdir(parents=True, exist_ok=True)
     hoy = pd.Timestamp.today().strftime("%Y-%m-%d")
     filas, errores = [], 0
     for tienda, url in SUPER_TIENDAS.items():
-        for cod, termino, req, excl in CANASTA_SUPER:
+        for k, (cod, termino, _, _) in enumerate(CANASTA_SUPER):
             try:
                 q = urllib.parse.quote(termino)
-                with urllib.request.urlopen(urllib.request.Request(url.format(q=q), headers=_UA), timeout=60) as r:
+                with urllib.request.urlopen(urllib.request.Request(url.format(q=q), headers=_UA), timeout=30) as r:
                     html = r.read().decode("utf-8", "ignore")
             except Exception as e:  # noqa: BLE001
                 errores += 1
-                if errores <= 5:
-                    log(f"  ❌ {tienda} / {termino}: {e}")
+                log(f"  ❌ {tienda} / {termino}: {e}")
+                if k == 0:
+                    log(f"  ⚠️ {tienda} no responde: se salta.")
+                    errores += len(CANASTA_SUPER) - 1
+                    break
                 continue
-            items = _productos_tottus(html) if tienda == "tottus" else _productos_ldjson(html)
-            for it in items:
-                n = _normalizar(it["nombre"])
-                if cod in SUPER_FRESCOS and not n.startswith(SUPER_FRESCOS[cod]):
-                    continue
-                if all(w in n for w in req) and not any(w in n for w in excl):
-                    filas.append({"fecha": hoy, "tienda": tienda, "codigo_ipc": cod, **it})
+            filas += _filas_super(html, tienda, cod, hoy)
             time.sleep(0.3)
-    df = pd.DataFrame(filas).drop_duplicates(["tienda", "codigo_ipc", "sku"])
-    if not df.empty:
-        df.to_csv(D_SUPER / f"{hoy}.csv", index=False)
-    log(f"  ✅ Supermercados: {len(df)} precios de {df.codigo_ipc.nunique() if len(df) else 0} productos IPC "
-        f"({errores} búsquedas con error) en {D_SUPER / (hoy + '.csv')}")
-    return df
+    return _guardar_foto(filas, hoy, errores)
+
+
+def supermercados_desde_html():
+    """Fotos desde las páginas que bajó la macro de Excel (Inputs\\Supermercados\\html\\AAAA-MM-DD\\
+    <tienda>_<código>.html). Cada carpeta procesada se borra y queda solo su CSV."""
+    raiz = D_SUPER / "html"
+    if not raiz.exists():
+        return
+    for carpeta in sorted(p for p in raiz.iterdir() if p.is_dir()):
+        fecha = carpeta.name
+        filas, errores = [], 0
+        for tienda in SUPER_TIENDAS:
+            for cod, *_ in CANASTA_SUPER:
+                f = carpeta / f"{tienda}_{cod}.html"
+                if not f.exists() or f.stat().st_size < 1000:
+                    errores += 1
+                    continue
+                filas += _filas_super(f.read_text(encoding="utf-8", errors="ignore"), tienda, cod, fecha)
+        if not _guardar_foto(filas, fecha, errores).empty:
+            shutil.rmtree(carpeta, ignore_errors=True)   # ~150 MB por día: queda solo el CSV
+
+
+# ----------------------------------------------------------------------------------------------------
+# Manifiesto de descargas para la macro de Excel (cuando el cortafuego no deja que Python descargue)
+# ----------------------------------------------------------------------------------------------------
+MANIFIESTO = INPUTS / "descargas_macro.csv"
+
+
+def escribir_manifiesto():
+    """Lista de URLs y destinos (relativos a la carpeta del proyecto) que descarga la macro ActualizarProyeccionIPC.
+    {USER}/{PASS}: usuario y clave de la API del BCCh (variables BCCH_USER y BCCH_PASS); {FECHA}: AAAA-MM-DD."""
+    filas = [("INE", url, f"Inputs\\INE\\{nombre}") for nombre, url in INE_URLS.items()]
+    for lista, desde in [(BDE_MENSUAL, "1998-12-01"), (BDE_DIARIO, "2025-01-01")]:
+        for nombre, cod, _ in lista:
+            url = f"{BDE_URL}?user={{USER}}&pass={{PASS}}&function=GetSeries&timeseries={cod}&firstdate={desde}"
+            filas.append(("BDE", url, f"Inputs\\BDE\\json\\{nombre}.json"))
+    for tienda, url in SUPER_TIENDAS.items():
+        for cod, termino, _, _ in CANASTA_SUPER:
+            filas.append(("SUPER", url.format(q=urllib.parse.quote(termino)),
+                          f"Inputs\\Supermercados\\html\\{{FECHA}}\\{tienda}_{cod}.html"))
+    pd.DataFrame(filas, columns=["tipo", "url", "archivo"]).to_csv(MANIFIESTO, index=False, sep=";", encoding="utf-8")
 
 
 def supermercados_indices():
@@ -1370,7 +1470,8 @@ def construir_excel(R, destino=None):
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter as L_
     base = R["base"]
-    destino = destino or OUTPUTS / "IPC_Chile_Proyecciones.xlsx"
+    destino = destino or LIBRO_NUEVO
+    Path(destino).parent.mkdir(parents=True, exist_ok=True)
     wb = openpyxl.Workbook()
     F_HEAD = PatternFill("solid", fgColor="DDE7F3")
     F_IN = PatternFill("solid", fgColor="FFF2CC")
@@ -1848,6 +1949,86 @@ def construir_excel(R, destino=None):
     _recalcular(destino)
     log(f"Excel: {destino}")
     return destino
+
+
+LIBRO = OUTPUTS / "IPC_Chile_Proyecciones.xlsx"                      # libro de trabajo (no se sobrescribe)
+if LIBRO.with_suffix(".xlsm").exists():                               # versión con la macro ActualizarProyeccionIPC
+    LIBRO = LIBRO.with_suffix(".xlsm")
+LIBRO_NUEVO = OUTPUTS / "temporal" / "IPC_Chile_Proyecciones_nuevo.xlsx"  # resultados de la corrida, para pegar
+
+
+def actualizar_libro(nuevo=LIBRO_NUEVO, destino=LIBRO):
+    """Pega las hojas de la corrida en el libro existente, como las minutas: solo se escriben las hojas que genera
+    el script (fórmulas, valores y formatos desde A1, y se vacían las filas que sobran en esas columnas). Las demás
+    hojas, columnas, gráficos y fórmulas del libro se conservan. Si el libro no existe, se copia el nuevo."""
+    if not destino.exists():
+        shutil.copy2(nuevo, destino)
+        log(f"Excel: {destino} (nuevo)")
+        return destino
+    try:
+        _pegar_con_excel(nuevo, destino)
+        log(f"Excel: {destino} (actualizado con Excel)")
+    except Exception as e:  # noqa: BLE001 - sin xlwings / Excel: openpyxl con respaldo
+        respaldo = OUTPUTS / "respaldo" / f"{destino.stem}_{pd.Timestamp.today():%Y%m%d_%H%M}{destino.suffix}"
+        respaldo.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(destino, respaldo)
+        if not isinstance(e, ImportError):
+            log(f"  ⚠️ No pude usar Excel ({str(e)[:80]}); actualizo con openpyxl, que puede simplificar gráficos "
+                f"de otras hojas. Respaldo: {respaldo}")
+        _pegar_con_openpyxl(nuevo, destino)
+        log(f"Excel: {destino} (actualizado; respaldo en {respaldo})")
+    return destino
+
+
+def _pegar_con_excel(nuevo, destino):
+    import xlwings as xw
+    app = xw.App(visible=False, add_book=False)
+    app.display_alerts = False
+    try:
+        src = app.books.open(str(nuevo), read_only=True)
+        dst = app.books.open(str(destino))
+        nombres = [h.name for h in dst.sheets]
+        for hs in src.sheets:
+            hd = dst.sheets[hs.name] if hs.name in nombres else dst.sheets.add(hs.name, after=dst.sheets[-1])
+            usado = hs.used_range
+            filas, cols = usado.last_cell.row, usado.last_cell.column
+            previo = hd.used_range.last_cell.row
+            if previo > filas:
+                hd.range((filas + 1, 1), (previo, cols)).clear_contents()
+            rango = hs.range((1, 1), (filas, cols))
+            hd.range((1, 1), (filas, cols)).formula = rango.formula
+            rango.api.Copy()
+            hd.range((1, 1)).api.PasteSpecial(-4122)          # xlPasteFormats
+        app.api.CutCopyMode = False
+        dst.save()
+        dst.close()
+        src.close()
+    finally:
+        app.quit()
+
+
+def _pegar_con_openpyxl(nuevo, destino):
+    from copy import copy
+    src = openpyxl.load_workbook(nuevo)
+    dst = openpyxl.load_workbook(destino, keep_vba=destino.suffix.lower() == ".xlsm")
+    for hs in src.worksheets:
+        hd = dst[hs.title] if hs.title in dst.sheetnames else dst.create_sheet(hs.title)
+        filas, cols = hs.max_row, hs.max_column
+        for fila in hd.iter_rows(min_row=1, max_row=max(hd.max_row, filas), max_col=cols):
+            for c in fila:
+                c.value = None
+        for fila in hs.iter_rows(min_row=1, max_row=filas, max_col=cols):
+            for c in fila:
+                d = hd.cell(c.row, c.column)
+                d.value = c.value
+                if c.has_style:
+                    d.font, d.fill, d.border = copy(c.font), copy(c.fill), copy(c.border)
+                    d.alignment, d.number_format = copy(c.alignment), c.number_format
+        for letra, dim in hs.column_dimensions.items():
+            hd.column_dimensions[letra].width = dim.width
+        hd.freeze_panes = hs.freeze_panes
+    dst.calculation.fullCalcOnLoad = True
+    dst.save(destino)
 
 
 def _recalcular(xlsx):
@@ -2631,12 +2812,20 @@ def main():
     ap.add_argument("--sin-reporte", action="store_true", help="no genera el HTML")
     ap.add_argument("--solo-scraping", action="store_true",
                     help="solo toma la foto diaria de precios de supermercados (para correr todos los días)")
+    ap.add_argument("--desde-macro", action="store_true",
+                    help="sin red: usa lo que descargó la macro de Excel y deja el libro de resultados en "
+                         "Outputs\\temporal para que la macro lo pegue")
     args = ap.parse_args()
     OUTPUTS.mkdir(parents=True, exist_ok=True)
+    escribir_manifiesto()
     if args.solo_scraping:
         scraping_supermercados()
         return
-    if not args.sin_descarga:
+    if args.desde_macro:
+        if (D_BDE / "json").exists():
+            descargar_bde(desde_json=True)
+        supermercados_desde_html()
+    elif not args.sin_descarga:
         descargar_bde()
         descargar_ine()
         scraping_supermercados()
@@ -2649,10 +2838,14 @@ def main():
     R = resultados(base, A, B)
     guardar_csv(R)
     construir_excel(R)
+    if not args.desde_macro:
+        actualizar_libro()
     if not args.sin_reporte:
-        construir_reporte(R)
+        try:
+            construir_reporte(R)
+        except FileNotFoundError as e:
+            log(f"  ⚠️ No se generó el reporte HTML ({e}); instala pandoc o usa --sin-reporte.")
     log("Listo.")
-
 
 if __name__ == "__main__":
     main()

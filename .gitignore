@@ -233,3 +233,6 @@ minuta_ipc/Outputs/figuras/
 # Proyección IPC: descargas del INE y de la BDE (se regeneran con proyeccion_ipc/Code/proyeccion_ipc.py)
 proyeccion_ipc/Inputs/INE/
 proyeccion_ipc/Inputs/BDE/
+proyeccion_ipc/Inputs/Supermercados/html/
+proyeccion_ipc/Outputs/temporal/
+proyeccion_ipc/Outputs/respaldo/
