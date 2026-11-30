@@ -118,7 +118,8 @@ ENAP_INFORMES = [  # (vigencia, gasolina, diésel, parafina)
     ("2026-07-09", -100.3, -155.4, 0.0), ("2026-07-30", 32.9, 28.5, 0.0), ("2026-08-06", 0.0, 0.0, 0.0),
     ("2026-08-20", 34.8, 97.4, 0.0), ("2026-09-10", 35.0, 89.0, 0.0), ("2026-10-01", 39.4, 95.0, 281.8),
     ("2026-10-08", 0.0, 0.0, -32.7), ("2026-10-15", 0.0, 0.0, 5.1), ("2026-10-22", 41.3, 91.5, 24.8),
-    ("2026-11-05", 0.0, 0.0, 0.0),
+    ("2026-11-05", 0.0, 0.0, 0.0), ("2026-11-12", 38.7, 41.9, 11.5), ("2026-11-19", -38.7, -141.9, -9.4),
+    ("2026-11-26", 0.0, 0.0, 54.1),
 ]
 ENAP_FUENTES = {
     "2026-05-28": "https://www.meganoticias.cl/nacional/523134-baja-precio-bencina-petroleo-diesel-combustubles-27-05-2026.html",
@@ -134,18 +135,22 @@ ENAP_FUENTES = {
     "2026-10-15": "https://www.concierto.cl/2026/10/enap-confirma-el-nuevo-precio-de-las-bencinas-en-chile-desde-el-jueves-15-de-octubre/",
     "2026-10-22": "https://www.biobiochile.cl/noticias/economia/tu-bolsillo/2026/10/21/enap-confirma-fuerte-alza-de-combustibles-bencinas-subiran-413-y-diesel-se-dispara-915-por-litro.shtml",
     "2026-11-05": "https://www.diarioconcepcion.cl/ciudad/2026/11/05/enap-informe-semanal-precios-combustibles.html",
+    "2026-11-12": "https://www.meganoticias.cl/nacional/536127-cuanto-sube-la-bencina-petroleo-diesel-jueves-informe-enap-paro-camioneros-combustibles-11-11-2026.html",
+    "2026-11-19": "https://www.biobiochile.cl/noticias/economia/actualidad-economica/2026/11/18/combustibles-congelados-hasta-abril-de-2027-enap-confirma-baja-en-precios-a-partir-de-este-jueves.shtml",
+    "2026-11-26": "https://duplos.cl/dato-util/enap-precios-combustibles-26-noviembre-2026-bencinas-diesel-parafina-af604b11fc/286904/2026/11/26/",
 }
 # Precio promedio a público (CNE, vía agregadores) en una fecha: ancla de la reconstrucción del precio diario.
 ENAP_ANCLAS = {"gasolina": ("2026-09-29", 1459.0), "diesel": ("2026-10-25", 1586.0)}
-# Próximos ajustes del MEPCO (cada tres semanas). El 12-nov el Gobierno anunció +$40 en bencinas y diésel.
-ENAP_ESCENARIOS = {
-    "Base": [("2026-11-12", 40.0, 40.0), ("2026-12-03", 40.0, 40.0), ("2026-12-24", 40.0, 40.0)],
-    "Solo 12-nov": [("2026-11-12", 40.0, 40.0)],
-}
-ENAP_ESCENARIO_CENTRAL = "Base"
+# Escenario de los próximos meses. La Ley 21.857 (publicada el 18-nov-2026) fija un techo hasta el 7-abr-2027: las
+# bencinas no pueden superar su precio del 5-nov y el diésel, ese valor menos $100/l. ENAP aplicó la rebaja el 19-nov.
+# Con el petróleo alto el techo es vinculante: no se suponen nuevos cambios hasta abril. Desde abril vuelve el MEPCO y
+# los combustibles se proyectan con los modelos.
+ENAP_ESCENARIOS = {"Techo legal hasta 7-abr-2027": []}
+ENAP_ESCENARIO_CENTRAL = "Techo legal hasta 7-abr-2027"
+ENAP_HASTA = pd.Period("2027-03", "M")       # último mes con nowcast de combustibles (techo vigente)
 ENAP_FUENTES_ESCENARIO = [
-    "https://www.eldinamo.cl/economia/dinero/2026/11/09/kast-confirma-alza-de-combustibles-y-anuncia-proyecto/",
-    "https://www.emol.com/noticias/Economia/2026/11/08/1216478/bencinas-alza-transportistas-camiones.html",
+    "https://www.diarioconcepcion.cl/politica/2026/11/17/senado-despacha-ley-freno-alza-combustibles-rebaja.html",
+    "https://www.latercera.com/pulso/noticia/subsecretario-de-hacienda-dice-que-los-precios-de-los-combustibles-podrian-volver-a-subir-en-abril-pero-destacarta-nuevo-bencinazo/",
 ]
 PROD_ENAP = {"gasolina": 72221, "diesel": 72211}
 PARAFINA = 44311      # el INE la deja sin variación fuera de la temporada de calefacción (abril-agosto)
@@ -546,13 +551,13 @@ def enap_tabla():
     return t
 
 
-def enap_precio_diario(escenario, hasta="2026-12-31"):
+def enap_precio_diario(escenario, hasta=None):
     """Precio diario a público reconstruido: ancla CNE ± variaciones de ENAP por fecha de vigencia."""
     t = enap_tabla()
     fut = pd.DataFrame(ENAP_ESCENARIOS[escenario], columns=["vigencia", "gasolina", "diesel"])
     fut["vigencia"] = pd.to_datetime(fut.vigencia)
     t = pd.concat([t, fut], ignore_index=True)
-    dias = pd.date_range("2026-05-01", hasta, freq="D")
+    dias = pd.date_range("2026-05-01", hasta or ENAP_HASTA.to_timestamp(how="end").normalize(), freq="D")
     out = {}
     for prod, (fecha, precio) in ENAP_ANCLAS.items():
         acum = pd.Series(0.0, index=dias)
@@ -585,14 +590,15 @@ def nowcast_fijos_productos(base, escenario):
     combustibles (ENAP), parafina (regla del INE) y alimentos (supermercados, cuando hay dos meses de fotos)."""
     _, v = enap_mensual(escenario)
     fijos = {}
-    for per in pd.period_range(base.T + 1, "2026-12", freq="M"):
+    for per in pd.period_range(base.T + 1, ENAP_HASTA, freq="M"):
         fijos[per] = {PROD_ENAP[p]: v.loc[per, p] for p in PROD_ENAP}
         if per.month not in range(4, 9):
             fijos[per][PARAFINA] = 0.0
-    sup = supermercados_indices()["mm"]
-    for per in sup.columns:
-        if per > base.T:
-            fijos.setdefault(per, {}).update({int(c): float(x) for c, x in sup[per].dropna().items()})
+    si = supermercados_indices()
+    for tabla in (si["arrastre"], si["mm"]):          # si hay variación mensual completa, reemplaza al arrastre
+        for per in tabla.columns:
+            if per > base.T:
+                fijos.setdefault(per, {}).update({int(c): float(x) for c, x in tabla[per].dropna().items()})
     return fijos
 
 
@@ -727,7 +733,8 @@ def supermercados_indices():
     """Índice Jevons por producto IPC: promedio mensual de cada SKU, relativo entre meses consecutivos con datos
     del mismo SKU y tienda, y media geométrica por producto (como el INE bajo el nivel de producto)."""
     archivos = sorted(D_SUPER.glob("*.csv")) if D_SUPER.exists() else []
-    vacio = {"fotos": pd.DataFrame(), "mm": pd.DataFrame(), "n_sku": pd.DataFrame(), "dias": 0}
+    vacio = {"fotos": pd.DataFrame(), "mm": pd.DataFrame(), "n_sku": pd.DataFrame(), "dias": 0,
+             "arrastre": pd.DataFrame(), "n_arrastre": pd.DataFrame(), "mes_arrastre": None}
     if not archivos:
         return vacio
     p = pd.concat([pd.read_csv(a, dtype={"sku": str}) for a in archivos], ignore_index=True)
@@ -743,7 +750,22 @@ def supermercados_indices():
         g = np.log(rel).groupby(level="codigo_ipc")
         mm[b] = (np.exp(g.mean()) - 1) * 100
         n[b] = g.size()
-    return {"fotos": p, "mm": pd.DataFrame(mm), "n_sku": pd.DataFrame(n), "dias": p.fecha.nunique()}
+    # Arrastre: si el último mes con fotos tiene al menos dos días separados por 7 o más, el mes siguiente se estima
+    # suponiendo que los precios se quedan en su nivel de la última foto: precio final / promedio del mes, por SKU.
+    arrastre, n_arr, mes_arr = pd.DataFrame(), pd.DataFrame(), None
+    ultimo = meses[-1]
+    fechas_ult = pd.to_datetime(p.loc[p.periodo == ultimo, "fecha"].unique())
+    if len(fechas_ult) >= 2 and (fechas_ult.max() - fechas_ult.min()).days >= 7 and (ultimo + 1) not in mm:
+        f_fin = fechas_ult.max().strftime("%Y-%m-%d")
+        fin = p[p.fecha == f_fin].groupby(["tienda", "codigo_ipc", "sku"]).precio.mean()
+        rel = (fin / prom[ultimo]).dropna()
+        rel = rel[(rel > 0.5) & (rel < 2)]
+        g = np.log(rel).groupby(level="codigo_ipc")
+        mes_arr = ultimo + 1
+        arrastre = ((np.exp(g.mean()) - 1) * 100).to_frame(mes_arr)
+        n_arr = g.size().to_frame(mes_arr)
+    return {"fotos": p, "mm": pd.DataFrame(mm), "n_sku": pd.DataFrame(n), "dias": p.fecha.nunique(),
+            "arrastre": arrastre, "n_arrastre": n_arr, "mes_arrastre": mes_arr}
 
 
 def nowcast_bloque_comb(base, fijos, mm_modelo_resto, bloque="comb"):
@@ -1395,7 +1417,7 @@ def construir_excel(R, destino=None):
         ("3. Indices: historia efectiva (INE, y empalme del Excel automatizado para 2018-2022) y proyección por fórmula:", False),
         ("   índice(t) = índice(t-1) × (1 + Proy_mm(t)/100).", False),
         ("4. Proy_mm (celdas amarillas = supuestos editables): variación mensual proyectada por subclase (Modelo B).", False),
-        ("   Gasolina y diésel de nov-dic están enlazados a Nowcast_ENAP: al cambiar un informe de ENAP se recalcula todo.", False),
+        ("   Gasolina y diésel hasta mar-27 están enlazados a Nowcast_ENAP: al cambiar un informe de ENAP se recalcula todo.", False),
         ("5. Agregados: índices de IPC, sin volátiles, volátiles, alimentos, energía, SAE, etc. con SUMPRODUCT.", False),
         ("6. Var_mm y Var_12m: variaciones de los agregados. Incidencias: aporte de cada componente al IPC.", False),
         ("7. Var_mm_subclases y Difusion: % de subclases con alza en cada mes, contra el rango histórico 2001-2023.", False),
@@ -1474,7 +1496,7 @@ def construir_excel(R, destino=None):
         wn.cell(i, 8, v).fill = F_IN
     for j, h in enumerate(["Fecha", "Mes (aaaamm)", "Gasolina diario", "Diésel diario"], start=10):
         c = wn.cell(1, j, h); c.font, c.fill = B_, F_HEAD
-    dias = pd.date_range("2026-05-01", "2026-12-31", freq="D")
+    dias = pd.date_range("2026-05-01", ENAP_HASTA.to_timestamp(how="end").normalize(), freq="D")
     inf_rng = lambda col: f"${col}$2:${col}${n_inf}"
     for i, dday in enumerate(dias, start=2):
         wn.cell(i, 10, dday.to_pydatetime()).number_format = "yyyy-mm-dd"
@@ -1484,7 +1506,7 @@ def construir_excel(R, destino=None):
     n_d = len(dias) + 1
     for j, h in enumerate(["Mes (aaaamm)", "Gasolina promedio", "Diésel promedio", "Gasolina % m/m", "Diésel % m/m"], start=15):
         c = wn.cell(1, j, h); c.font, c.fill = B_, F_HEAD
-    meses_enap = pd.period_range("2026-05", "2026-12", freq="M")
+    meses_enap = pd.period_range("2026-05", ENAP_HASTA, freq="M")
     fila_mes_enap = {}
     for i, p in enumerate(meses_enap, start=2):
         fila_mes_enap[p] = i
@@ -1793,11 +1815,14 @@ def construir_excel(R, destino=None):
         res.insert(1, "bloque", base.prod_info.bloque.reindex(res.index).map(lambda b: BLOQUES[b][0] if b in BLOQUES else b))
         for per in sup["mm"].columns:
             res[f"var_mm_{per}"] = sup["mm"][per]
+        if sup["mes_arrastre"] is not None:
+            res[f"arrastre_{sup['mes_arrastre']}"] = sup["arrastre"].iloc[:, 0]
         res.index.name = "codigo_ipc"
         ws_s = valores("Supermercados", res, ancho=14)
         ws_s.column_dimensions["B"].width = 34
         nota = (f"Fotos diarias: {sup['dias']} día(s), de {f.fecha.min()} a {f.fecha.max()}. Mediana del precio por tienda "
-                "en la última foto. Las columnas var_mm_* (índice Jevons por producto) aparecen cuando hay dos meses de fotos.")
+                "en la última foto. arrastre_*: variación del promedio del mes siguiente si los precios se quedan en la última "
+                "foto (entra a la proyección). var_mm_*: índice Jevons mensual, cuando hay dos meses de fotos.")
         ws_s.cell(len(res) + 3, 1, nota)
     valores("Nowcast_backtest", R["enap_bt"], index=False)
     mac = base.macro.copy()
@@ -1959,17 +1984,15 @@ def _graficos(R):
     fig, ax = plt.subplots(figsize=(9.0, 3.7))
     hoy = pd.Timestamp.today().normalize()
     for prod, c, lab in [("gasolina", AZ, "Gasolina 93"), ("diesel", NA, "Diésel")]:
-        sb = R["enap_diario"]["Base"][prod]
-        so = R["enap_diario"]["Solo 12-nov"][prod]
+        sb = R["enap_diario"][ENAP_ESCENARIO_CENTRAL][prod]
         ax.plot(sb.loc[:hoy].index, sb.loc[:hoy], color=c, lw=2, label=lab)
         ax.plot(sb.loc[hoy:].index, sb.loc[hoy:], color=c, lw=2, ls=(0, (3, 2)))
-        ax.plot(so.loc[hoy:].index, so.loc[hoy:], color=c, lw=1.2, ls=(0, (1, 2)))
     ax.axvline(hoy, color=T2, lw=0.8)
-    mt = pd.date_range("2026-05-01", "2027-01-01", freq="MS")
+    mt = pd.date_range("2026-05-01", (ENAP_HASTA + 1).to_timestamp(), freq="MS")
     ax.set_xticks(mt, [MESES[d.month - 1] for d in mt])
     ax.set_ylabel("Pesos por litro")
     ax.legend(fontsize=8.5, loc="upper left")
-    ax.set_title("Precio a público reconstruido con ENAP (discontinua: escenario base; punteada: solo 12-nov)",
+    ax.set_title("Precio a público reconstruido con ENAP (discontinua: techo legal hasta el 7-abr-2027)",
                  loc="left", fontsize=10, color=TI)
     figs["enap"] = png(fig)
 
@@ -1992,6 +2015,30 @@ def construir_reporte(R, destino=None):
     base, A, B, T = R["base"], R["A"], R["B"], R["T"]
     figs = _graficos(R)
     sup = R["super"]
+    texto_super_estado = ""
+    if sup["mes_arrastre"] is not None and not sup["arrastre"].empty:
+        arr = sup["arrastre"].iloc[:, 0]
+        w_arr = base.prod_info.peso.reindex(arr.index)
+        prom_arr = float((arr * w_arr).sum() / w_arr.sum())
+        f_ult = sorted(sup["fotos"].fecha.unique())
+        orden = arr.sort_values()
+        lista = lambda xs: ", ".join(f"{base.prod_info.glosa[c].capitalize()} ({_f(arr[c], 1)}%)" for c in xs)
+        texto_super_estado = (
+            f"**Arrastre para {mes_txt(sup['mes_arrastre'])}.** Todavía no hay dos meses completos de fotos. Con las de "
+            f"{', '.join(f_ult)} se estima el *arrastre*: cuánto cambiaría el promedio de {mes_txt(sup['mes_arrastre'])} "
+            f"si los precios se quedaran en su nivel de la última foto (precio final / promedio del mes, por SKU, con "
+            f"media geométrica por producto).\n\n"
+            f"Para los {len(arr)} productos cubiertos el arrastre ponderado es **{_f(prom_arr, 2)}%**. Más negativos: "
+            f"{lista(orden.index[:4])}. Más positivos: {lista(orden.index[-3:][::-1])}. Ese arrastre reemplaza a los modelos en "
+            f"esos productos para {mes_txt(sup['mes_arrastre'])}.\n\n"
+            "**Es una señal débil.** Son pocas fotos, y una foto de fin de mes puede recoger promociones transitorias. El "
+            "nowcast mejora con fotos diarias: con dos meses completos se usa la variación del promedio mensual, como el INE.")
+    if any(p > T for p in sup["mm"].columns):
+        texto_super_estado += (" La variación mensual completa ya entra en la proyección de "
+                               + ", ".join(mes_txt(p) for p in sup["mm"].columns if p > T) + ".")
+    if not texto_super_estado:
+        texto_super_estado = ("El nowcast necesita fotos en al menos dos fechas separadas por una semana o más. Hasta "
+                              "entonces, los alimentos se proyectan con los modelos.")
     if sup["fotos"].empty:
         texto_super = "Todavía no hay fotos de precios de supermercados en `Inputs/Supermercados`."
     else:
@@ -2011,12 +2058,7 @@ def construir_reporte(R, destino=None):
             "2. Relativo entre meses consecutivos del mismo SKU (se descartan cambios mayores a ±50%).\n"
             "3. Media geométrica (Jevons) por producto IPC.\n"
             "4. Agregación a los bloques de alimentos con pesos efectivos; los productos sin cobertura usan el modelo.\n\n"
-            + ("La variación del nowcast de alimentos ya entra en la proyección de "
-               + ", ".join(mes_txt(p) for p in sup["mm"].columns if p > T) + "."
-               if any(p > T for p in sup["mm"].columns) else
-               "El nowcast necesita fotos en dos meses seguidos: con la toma diaria desde noviembre, la primera variación "
-               "(diciembre contra noviembre) estará disponible en diciembre. Hasta entonces, los alimentos se proyectan "
-               "con los modelos."))
+            + texto_super_estado)
     destino = destino or OUTPUTS / "Proyeccion_IPC_Chile_modelos.html"
     m = base.macro
     ultimo = lambda c: (m[c].dropna().iloc[-1], m[c].dropna().index[-1])
@@ -2122,14 +2164,14 @@ def construir_reporte(R, destino=None):
                                    "INE efectivo": bt.ine_efectivo.map(lambda v: _f(v, 2)), "Error (pp)": bt.error_pp.map(lambda v: _f(v, 2))}))
     nc_rows = []
     for e, (mm_, var_) in R["enap_mensual"].items():
-        for p in pd.period_range(T + 1, "2026-12", freq="M"):
+        for p in pd.period_range(T + 1, ENAP_HASTA, freq="M"):
             nc_rows.append({"Escenario": e, "Mes": mes_txt(p), "Gasolina (pesos/l)": _f(mm_.loc[p, "gasolina"], 0),
                             "Gasolina m/m": _f(var_.loc[p, "gasolina"], 2), "Diésel (pesos/l)": _f(mm_.loc[p, "diesel"], 0),
                             "Diésel m/m": _f(var_.loc[p, "diesel"], 2)})
     t_nc = _tabla_md(pd.DataFrame(nc_rows))
     imp = []
     for k, lab in [("A", "Modelo A"), ("B", "Modelo B")]:
-        for p in pd.period_range(T + 1, "2026-12", freq="M"):
+        for p in pd.period_range(T + 1, ENAP_HASTA, freq="M"):
             imp.append({"Modelo": lab, "Mes": mes_txt(p), "IPC m/m sin nowcast": _f(R[f"mm_{k}_sin_nc"]["IPC"][p], 2),
                         "IPC m/m con nowcast": _f(R[f"mm_{k}"]["IPC"][p], 2)})
         imp.append({"Modelo": lab, "Mes": "**Dic-26 (12m)**", "IPC m/m sin nowcast": _f(g(f"{k}_sin_nc", "IPC", "dic-26 (12m)")),
@@ -2201,7 +2243,7 @@ def construir_reporte(R, destino=None):
 | IPC dic-26 | Modelo A **{_f(g('A', 'IPC', 'dic-26 (12m)'))}%**, Modelo B {_f(g('B', 'IPC', 'dic-26 (12m)'))}%, combinación {_f(g('AB', 'IPC', 'dic-26 (12m)'))}%. EEE ({mes_txt(eee26_m)}): {_f(eee26)}%. |
 | IPC dic-27 | Modelo A **{_f(g('A', 'IPC', 'dic-27 (12m)'))}%**, Modelo B {_f(g('B', 'IPC', 'dic-27 (12m)'))}%, combinación {_f(g('AB', 'IPC', 'dic-27 (12m)'))}%. EEE ({mes_txt(eee27_m)}): {_f(eee27)}%. Swap a 1 año: {_f(swap1, 2)}%. |
 | IPC sin volátiles | Dic-26: A {_f(g('A', 'IPC sin volátiles', 'dic-26 (12m)'))}% / B {_f(g('B', 'IPC sin volátiles', 'dic-26 (12m)'))}%. Dic-27: A {_f(g('A', 'IPC sin volátiles', 'dic-27 (12m)'))}% / B {_f(g('B', 'IPC sin volátiles', 'dic-27 (12m)'))}%. |
-| Nowcast | Con la información de septiembre, el nowcast de ENAP acertó la gasolina de octubre (4,4% vs 4,5% del INE). El IPC de octubre fue {_f(oct_ef, 2)}%; el Modelo B había proyectado {_f(R['oct_modelo_B'], 2)}% y el A {_f(R['oct_modelo_A'], 2)}%. Para nov-dic se incorpora el alza de 40 pesos del 12-nov anunciada por el Gobierno. |
+| Nowcast | Con la información de septiembre, el nowcast de ENAP acertó la gasolina de octubre (4,4% vs 4,5% del INE). El IPC de octubre fue {_f(oct_ef, 2)}%; el Modelo B había proyectado {_f(R['oct_modelo_B'], 2)}% y el A {_f(R['oct_modelo_A'], 2)}%. Para nov-26 a mar-27, el nowcast incorpora los informes de ENAP hasta el 26-nov y el techo legal a los combustibles (Ley 21.857: bencinas al precio del 5-nov y diésel $100 más barato, hasta el 7-abr-2027). En alimentos, el arrastre de los precios de supermercados de noviembre. |
 | Herramientas | `proyeccion_ipc.py`: un solo script que descarga, modela, evalúa y genera el Excel y este reporte (~30 s). `IPC_Chile_Proyecciones.xlsx`: libro con fórmulas donde se editan los supuestos por subclase y por informe de ENAP, y todo se recalcula. |
 
 ------------------------------------------------------------------------
@@ -2369,7 +2411,8 @@ $$\\pi_{{s,t}} - a_{{s,t}} = \\sum_m s_m D_m + \\phi\\,(\\pi_{{s,t-1}} - a_{{s,t
 
 ### 2.1-2.4 Resultados
 
-Ambos modelos incorporan el IPC de {mes_txt(T)} y el nowcast de combustibles para nov-dic (escenario base de ENAP, §2.4).
+Ambos modelos incorporan el IPC de {mes_txt(T)}, el nowcast de combustibles de {mes_txt(T + 1)} a {mes_txt(ENAP_HASTA)}
+(informes de ENAP y techo legal) y el de alimentos con precios de supermercados (§2.4).
 
 ![]({figs['ipc']})
 
@@ -2452,9 +2495,18 @@ de la temporada de calefacción queda sin variación. Esa regla ya está incorpo
 
 {t_bt}
 
-**Nov-dic 2026.** El precio diario a público se reconstruye con los informes de ENAP (ancla CNE) y se promedia por mes. El
-12-nov se incorpora el alza de 40 pesos en bencinas y diésel anunciada por el Gobierno. El escenario base supone alzas
-iguales el 3-dic y el 24-dic (ciclo de tres semanas del MEPCO); el alternativo, solo la del 12-nov.
+**Combustibles, {mes_txt(T + 1)} a {mes_txt(ENAP_HASTA)}.** El precio diario a público se reconstruye con los informes
+de ENAP (ancla CNE) y se promedia por mes. Los informes de noviembre fueron:
+
+- **12-nov:** +38,7 pesos/l en bencinas y +41,9 en diésel.
+- **19-nov:** con la Ley 21.857, −38,7 en bencinas y −141,9 en diésel.
+- **26-nov:** sin cambio.
+
+La ley fija un techo hasta el 7-abr-2027: las bencinas no pueden superar su precio del 5-nov y el diésel, ese valor menos
+100 pesos. Con el petróleo alto el techo es vinculante, así que los precios quedan planos hasta abril. En noviembre, la
+gasolina promedia levemente sobre octubre por el alza del 22-oct y la del 12-nov. En diciembre baja frente al promedio de
+noviembre, y desde enero queda sin variación. Desde abril vuelve el MEPCO y los combustibles se proyectan con los
+modelos. El Gobierno advirtió que podrían volver a subir, aunque descartó un nuevo "bencinazo".
 
 ![]({figs['enap']})
 
@@ -2484,7 +2536,7 @@ y el resumen.
 Matriz (283 productos, pesos, 0/1 por agregado)
    └─► Subclases: peso = SUMIF ; participación en agregado = SUMIFS / peso
 Nowcast_ENAP: informes + escenario ─► precio diario (SUMIFS) ─► promedio mensual (AVERAGEIFS) ─► % m/m
-   └─► Proy_mm (gasolina y diésel nov-dic) ; resto de subclases = Modelo B (editable)
+   └─► Proy_mm (gasolina y diésel hasta mar-27) ; resto de subclases = Modelo B (editable)
 Indices: historia INE │ proyección = índice(t−1) × (1 + Proy_mm/100)
    ├─► Var_mm_subclases ─► Difusion (COUNTIF > 0) vs rango histórico
    └─► Agregados (SUMPRODUCT peso × participación × índice) ─► Var_mm, Var_12m, Incidencias ─► Resumen
@@ -2555,8 +2607,9 @@ En Windows: `setx BDE_TOKEN "tu_token"`.
 - Pincheira, P. y Rubio, H. *The low predictive power of simple Phillips curves in Chile*. Documento de Trabajo BCCh N°559.
 - Diebold, F. y Mariano, R. (1995). Comparing Predictive Accuracy. *JBES*, 13(3).
 - INE. IPC base anual 2023=100, cuadros estadísticos (www.ine.gob.cl). Banco Central de Chile, BDE y EEE.
-- ENAP, informes semanales de precios (vía prensa, una URL por fecha en el script). Anuncio del alza del 12-nov:
-  <a href="{ENAP_FUENTES_ESCENARIO[0]}">El Dínamo</a>.
+- ENAP, informes semanales de precios (vía prensa, una URL por fecha en el script). Ley 21.857 (techo a los combustibles
+  hasta abril de 2027): <a href="{ENAP_FUENTES_ESCENARIO[0]}">Diario Concepción</a> y
+  <a href="{ENAP_FUENTES_ESCENARIO[1]}">La Tercera</a>.
 """
     cuerpo = subprocess.run(["pandoc", "-f", "markdown+tex_math_dollars", "-t", "html", "--mathjax", "--section-divs"],
                             input=md, capture_output=True, text=True, check=True).stdout
