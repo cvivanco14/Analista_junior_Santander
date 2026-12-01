@@ -2784,110 +2784,104 @@ A y EEE, y dic/dic y promedios anuales.</td>
 <td style="text-align: right;">Fórmulas</td>
 </tr>
 <tr class="even">
-<td style="text-align: left;">Perfil_Agregados</td>
-<td style="text-align: right;">Perfil m/m por mes calendario 2010-2027
-de cada clase, con promedios 2010-19 y 2013-19, máx., mín. y rango.</td>
-<td style="text-align: right;">Valores + fórmulas</td>
-</tr>
-<tr class="odd">
 <td style="text-align: left;">Proy_mm</td>
 <td style="text-align: right;"><strong>Supuestos</strong>: variación
 mensual proyectada por subclase (Modelo B). Gasolina y diésel enlazados
 al nowcast.</td>
 <td style="text-align: right;">Entradas (amarillo)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td style="text-align: left;">Nowcast_ENAP</td>
 <td style="text-align: right;">Informes de ENAP, escenario de próximos
 ajustes, ancla CNE, precio diario (SUMIFS) y promedio mensual
 (AVERAGEIFS).</td>
 <td style="text-align: right;">Entradas + fórmulas</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td style="text-align: left;">Agregados</td>
 <td style="text-align: right;">Índices de 12 agregados (IPC, SV,
 volátiles, alimentos, energía, SAE…) con SUMPRODUCT sobre
 subclases.</td>
 <td style="text-align: right;">Fórmulas</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td style="text-align: left;">Var_mm / Var_12m</td>
 <td style="text-align: right;">Variaciones mensuales y en 12 meses de
 los agregados.</td>
 <td style="text-align: right;">Fórmulas</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td style="text-align: left;">Incidencias</td>
 <td style="text-align: right;">Aporte m/m y 12m de bienes SV, servicios
 SV, energía, alimentos volátiles y resto volátiles (suman el IPC).</td>
 <td style="text-align: right;">Fórmulas</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td style="text-align: left;">Difusion</td>
 <td style="text-align: right;">% de subclases con alza cada mes contra
 el mínimo, promedio y máximo histórico del mes.</td>
 <td style="text-align: right;">Fórmulas</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td style="text-align: left;">Indices</td>
 <td style="text-align: right;">172 subclases, 2018-01 a 2027-12:
 historia (valores) y proyección = índice(t−1)×(1+Proy_mm).</td>
 <td style="text-align: right;">Valores + fórmulas</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td style="text-align: left;">Var_mm_subclases</td>
 <td style="text-align: right;">Variación mensual de cada subclase
 (insumo de la difusión).</td>
 <td style="text-align: right;">Fórmulas</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td style="text-align: left;">Subclases</td>
 <td style="text-align: right;">Peso (SUMIF) y participación en cada
 agregado (SUMIFS) desde la matriz.</td>
 <td style="text-align: right;">Fórmulas</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td style="text-align: left;">Matriz</td>
 <td style="text-align: right;">283 productos: subclase, división, peso,
 bloque y pertenencia 0/1 a cada agregado.</td>
 <td style="text-align: right;">Valores (maestro)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td style="text-align: left;">Modelo_agregados</td>
 <td style="text-align: right;">Proyección del Modelo A (bloques) y de la
 combinación A+B.</td>
 <td style="text-align: right;">Valores</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td style="text-align: left;">Incidencias_bloques_A</td>
 <td style="text-align: right;">Incidencias por bloque del Modelo A.</td>
 <td style="text-align: right;">Valores</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td style="text-align: left;">Evaluacion / Test_DM</td>
 <td style="text-align: right;">RMSE fuera de muestra por horizonte y
 tests de Diebold-Mariano.</td>
 <td style="text-align: right;">Valores</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td style="text-align: left;">Nowcast_backtest</td>
 <td style="text-align: right;">Nowcast ENAP vs INE, jul-oct 2026.</td>
 <td style="text-align: right;">Valores</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td style="text-align: left;">Macro_BDE</td>
 <td style="text-align: right;">Variables macro y expectativas de la BDE
 (2015 en adelante).</td>
 <td style="text-align: right;">Valores</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td style="text-align: left;">Productos</td>
 <td style="text-align: right;">283 productos: historia (valores) y
 proyección = índice del último mes × variación de su subclase (Indices);
 fila de control con el IPC.</td>
 <td style="text-align: right;">Valores + fórmulas</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td style="text-align: left;">Fuentes</td>
 <td style="text-align: right;">Origen de cada dato.</td>
 <td style="text-align: right;">Texto</td>

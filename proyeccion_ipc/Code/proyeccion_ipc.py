@@ -216,16 +216,7 @@ AGREGADOS = {
     "Servicios volátiles adm. e indexados": ["ss_v_ai"],
     "Servicios volátiles resto": ["ss_v_ex_ai"],
 }
-# Columna de la hoja Historia del Excel automatizado con la serie empalmada oficial de cada clase (perfiles hasta 2023)
-HISTORIA_COL = {
-    "IPC": "IPC_ref", "IPC sin volátiles": "IPC_SV", "Bienes SV": "BS_SV", "Alimentos no volátiles": "Alim_SV",
-    "Bienes SV excl. alimentos": "Bs_sv_ex_alim", "Servicios SV": "SS_SV", "Servicios SV adm. e indexados": "ss_sv_ai",
-    "Servicios SV resto": "ss_sv_ex_ai", "IPC volátiles": "IPC_Vol", "Energía volátil": "Ene_Vol", "Electricidad": "elec",
-    "Combustibles": "comb", "Alimentos volátiles": "Alim_Vol", "Alimentos volátiles resto": "alim_rest_vol",
-    "Frutas y verduras": "fyv", "Resto volátiles": "Resto_Vol", "Bienes volátiles": "bs_vol", "Servicios volátiles": "ss_vol",
-    "Servicios volátiles adm. e indexados": "ss_v_ai", "Servicios volátiles resto": "ss_v_ex_ai",
-}
-# Clases del resumen y de los perfiles, en el orden jerárquico del Excel automatizado (nombre, nivel de sangría)
+# Clases del resumen, en el orden jerárquico del Excel automatizado (nombre, nivel de sangría)
 CLASES_RESUMEN = [
     ("IPC", 0), ("IPC sin volátiles", 1), ("Bienes SV", 2), ("Alimentos no volátiles", 3),
     ("Bienes SV excl. alimentos", 3), ("Servicios SV", 2), ("Servicios SV adm. e indexados", 3),
@@ -1529,11 +1520,9 @@ def construir_excel(R, destino=None):
         ("8. Resumen: dic/dic y promedio anual 2026-2027 de este libro (Modelo B editable) y del Modelo A (bloques).", False),
         ("9. Resumen_Proyecciones: var. mensual y en 12 meses 2025-2027 de las clases del BCCh (como en el Excel automatizado),", False),
         ("   con el Modelo A y la EEE como memo, y dic/dic y promedios anuales.", False),
-        ("10. Perfil_Agregados: m/m por mes calendario 2010-2027 de cada clase, con promedio 2010-2019 y 2013-2019,", False),
-        ("    máximo, mínimo y rango; desde 2018 enlazado a Var_mm (la proyección se actualiza sola).", False),
-        ("11. Productos: 283 productos; historia del INE y proyección = índice del último mes × variación de su subclase", False),
+        ("10. Productos: 283 productos; historia del INE y proyección = índice del último mes × variación de su subclase", False),
         ("    (hoja Indices). La última fila recalcula el IPC desde los productos como control.", False),
-        ("12. Modelo_agregados, Evaluacion, Macro_BDE, Fuentes: resultados y datos de respaldo (valores).", False),
+        ("11. Modelo_agregados, Evaluacion, Macro_BDE, Fuentes: resultados y datos de respaldo (valores).", False),
         ("", False),
         ("Colores: amarillo = supuesto editable; gris = mes proyectado; azul = encabezado.", False),
         ("Para actualizar con un nuevo IPC: correr `python proyeccion_ipc.py` (carpeta Code), que descarga BDE e INE y regenera este libro.", False),
@@ -1831,54 +1820,6 @@ def construir_excel(R, destino=None):
         fila += 1
     ws.freeze_panes = "C5"
 
-    # ---------------------------------------------------------------------- Perfil_Agregados
-    ws = wb.create_sheet("Perfil_Agregados")
-    anios = list(range(2010, H_FIN.year + 1))
-    Y0 = 7                                                   # columna del primer año
-    ws.column_dimensions["A"].width = 10
-    for j in range(2, 7):
-        ws.column_dimensions[L_(j)].width = 11
-    ws.cell(1, 1, "Perfiles analíticos: variación mensual (%) por mes calendario. Hasta dic-2023, series empalmadas "
-                  "oficiales (hoja Historia del Excel automatizado; energía y SAE: INE empalmado; alimentos y volátiles "
-                  "excl. energía: agregación de bloques). Desde ene-2024, enlazada a Var_mm, que incluye la proyección (gris).").font = B_
-    mm_largo = base.agr_largo.pct_change() * 100
-    mm_hist = base.historia.pct_change() * 100
-    fila = 3
-    for nombre, _ in CLASES_RESUMEN:
-        ra = r_ag[nombre]
-        ws.cell(fila, 1, nombre).font = Font(bold=True, size=12)
-        fila += 1
-        cab = ["Mes", "Prom. 2010-2019", "Prom. 2013-2019", "Máx. 2010-2019", "Mín. 2010-2019", "Máx-Mín"] + anios
-        for j, h in enumerate(cab, start=1):
-            c = ws.cell(fila, j, h); c.font = B_
-            c.fill = F_PROY if isinstance(h, int) and h > base.T.year else F_HEAD
-        fila += 1
-        g, p_, j_ = L_(Y0), L_(Y0 + 9), L_(Y0 + 3)
-        for mth in range(1, 13):
-            r = fila
-            ws.cell(r, 1, MESES[mth - 1].capitalize())
-            ws.cell(r, 2, f"=AVERAGE({g}{r}:{p_}{r})"); ws.cell(r, 3, f"=AVERAGE({j_}{r}:{p_}{r})")
-            ws.cell(r, 4, f"=MAX({g}{r}:{p_}{r})"); ws.cell(r, 5, f"=MIN({g}{r}:{p_}{r})"); ws.cell(r, 6, f"=D{r}-E{r}")
-            for k, y in enumerate(anios):
-                per = pd.Period(f"{y}-{mth:02d}", "M")
-                cell = ws.cell(r, Y0 + k)
-                if per > H_FIN:
-                    continue
-                if per < pd.Period("2024-01", "M"):
-                    serie = mm_hist[HISTORIA_COL[nombre]] if nombre in HISTORIA_COL else mm_largo[nombre]
-                    v = serie.get(per)
-                    cell.value = None if v is None or not np.isfinite(v) else round(float(v), 3)
-                else:
-                    cell.value = f"=Var_mm!{L_(col_mes[per])}{ra}"
-                    if per > base.T:
-                        cell.fill = F_PROY
-                cell.number_format = "0.00"
-            for j in range(2, 7):
-                ws.cell(r, j).number_format = "0.00"
-            fila += 1
-        fila += 2
-    ws.freeze_panes = "B3"
-
     # ---------------------------------------------------------------------- hojas de valores
     def valores(nombre, df, index=True, ancho=14):
         df = df.copy()
@@ -1943,7 +1884,7 @@ def construir_excel(R, destino=None):
         "Clasificación sin volátiles / volátiles: matriz_productos.csv (BCCh, canasta 2023).",
     ]})
     valores("Fuentes", fuentes, index=False, ancho=120)
-    orden = ["LEEME", "Resumen", "Resumen_Proyecciones", "Perfil_Agregados", "Proy_mm", "Nowcast_ENAP", "Agregados",
+    orden = ["LEEME", "Resumen", "Resumen_Proyecciones", "Proy_mm", "Nowcast_ENAP", "Agregados",
              "Var_mm", "Var_12m", "Incidencias", "Difusion", "Indices", "Productos", "Var_mm_subclases", "Subclases",
              "Matriz", "Modelo_agregados", "Incidencias_bloques_A", "Evaluacion", "Test_DM", "Nowcast_backtest",
              "Supermercados", "Macro_BDE", "Fuentes"]
@@ -1981,7 +1922,7 @@ LIBRO_ANTERIOR = OUTPUTS / "IPC_Chile_Proyecciones.xlsx"                 # nombr
 LIBRO_NUEVO = OUTPUTS / "temporal" / "IPC_Chile_Proyecciones_nuevo.xlsx"  # resultados de la corrida, para pegar
 LIBRO_COMPLETO = OUTPUTS / "Proyeccion_IPC_completo.xlsx"  # todas las hojas (LEEME, evaluación, tests); se reescribe
 # Hojas que la proyección pega en Base_IPC.xlsx (las demás quedan solo en Proyeccion_IPC_completo.xlsx)
-HOJAS_BASE = ["Perfil_Agregados", "Agregados", "Var_mm", "Var_12m", "Indices", "Productos", "Var_mm_subclases",
+HOJAS_BASE = ["Agregados", "Var_mm", "Var_12m", "Indices", "Productos", "Var_mm_subclases",
               "Incidencias", "Difusion", "Subclases", "Matriz", "Resumen_Proyecciones", "Proy_mm", "Nowcast_ENAP",
               "Supermercados", "Nowcast_backtest", "Macro_BDE"]
 
@@ -2444,7 +2385,6 @@ def construir_reporte(R, destino=None):
         ("LEEME", "Instrucciones, flujo y convenciones de color.", "Texto"),
         ("Resumen", "Dic/dic y promedio anual 2026-2027 de cada agregado (libro editable) y del Modelo A.", "Fórmulas"),
         ("Resumen_Proyecciones", "Var. mensual y en 12 meses 2025-2027 de las 20 clases del BCCh (formato del Excel automatizado), memo con Modelo A y EEE, y dic/dic y promedios anuales.", "Fórmulas"),
-        ("Perfil_Agregados", "Perfil m/m por mes calendario 2010-2027 de cada clase, con promedios 2010-19 y 2013-19, máx., mín. y rango.", "Valores + fórmulas"),
         ("Proy_mm", "**Supuestos**: variación mensual proyectada por subclase (Modelo B). Gasolina y diésel enlazados al nowcast.", "Entradas (amarillo)"),
         ("Nowcast_ENAP", "Informes de ENAP, escenario de próximos ajustes, ancla CNE, precio diario (SUMIFS) y promedio mensual (AVERAGEIFS).", "Entradas + fórmulas"),
         ("Agregados", "Índices de 12 agregados (IPC, SV, volátiles, alimentos, energía, SAE…) con SUMPRODUCT sobre subclases.", "Fórmulas"),
