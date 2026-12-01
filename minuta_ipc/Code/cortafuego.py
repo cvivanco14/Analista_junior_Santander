@@ -34,11 +34,11 @@ def hay_internet(url: str) -> bool:
 
 
 def buscar_lanzador(proyecto: Path):
-    """Lanzador_IPC.xlsm en la carpeta del proyecto, en su carpeta madre o en minuta_ipc / proyeccion_ipc."""
-    for c in (proyecto, proyecto.parent, proyecto.parent / "minuta_ipc", proyecto.parent / "proyeccion_ipc"):
+    """Lanzador_IPC.xlsm en la carpeta del proyecto, en su carpeta madre o en una carpeta hermana."""
+    for c in (proyecto, proyecto.parent):
         if (c / NOMBRE_LANZADOR).exists():
             return c / NOMBRE_LANZADOR
-    return None
+    return next(iter(sorted(proyecto.parent.glob(f"*/{NOMBRE_LANZADOR}"))), None)
 
 
 def usar_excel(proyecto: Path, url_prueba: str, forzar: bool) -> bool:

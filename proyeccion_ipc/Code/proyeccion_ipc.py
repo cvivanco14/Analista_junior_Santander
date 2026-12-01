@@ -1955,10 +1955,21 @@ def construir_excel(R, destino=None):
     return destino
 
 
-# Libro de trabajo compartido con la Minuta IPC: minuta_ipc\Outputs\Base_IPC.xlsx (si la carpeta minuta_ipc está junto
-# a esta; si no, Outputs\Base_IPC.xlsx). Nunca se reemplaza: se pegan solo las hojas de este script.
-_MINUTA = PROYECTO.parent / "minuta_ipc"
-BASE_IPC = (_MINUTA if _MINUTA.is_dir() else PROYECTO) / "Outputs" / "Base_IPC.xlsx"
+# Libro de trabajo compartido con la Minuta IPC: <carpeta de la minuta>\Outputs\Base_IPC.xlsx. La carpeta de la minuta
+# es la que, junto a esta, tiene Code\minuta_ipc.py (se llame minuta_ipc, IPC u otro nombre); si no hay, se usa
+# Outputs\Base_IPC.xlsx de este proyecto. La variable de entorno BASE_IPC permite fijar otra ruta.
+# Nunca se reemplaza: se pegan solo las hojas de este script.
+def _carpeta_minuta():
+    try:
+        candidatas = [PROYECTO.parent / "minuta_ipc", *sorted(PROYECTO.parent.iterdir())]
+    except OSError:
+        return None
+    return next((d for d in candidatas if d != PROYECTO and (d / "Code" / "minuta_ipc.py").is_file()), None)
+
+
+_MINUTA = _carpeta_minuta()
+BASE_IPC = (Path(os.environ["BASE_IPC"]) if os.environ.get("BASE_IPC")
+            else (_MINUTA or PROYECTO) / "Outputs" / "Base_IPC.xlsx")
 LIBRO_ANTERIOR = OUTPUTS / "IPC_Chile_Proyecciones.xlsx"                 # nombre antiguo del libro de trabajo
 LIBRO_NUEVO = OUTPUTS / "temporal" / "IPC_Chile_Proyecciones_nuevo.xlsx"  # resultados de la corrida, para pegar
 
@@ -2854,11 +2865,11 @@ def _hay_internet():
 
 
 def _lanzador():
-    """Lanzador_IPC.xlsm en esta carpeta, en su carpeta madre o en minuta_ipc."""
-    for c in (PROYECTO, PROYECTO.parent, _MINUTA, PROYECTO.parent / "proyeccion_ipc"):
+    """Lanzador_IPC.xlsm en esta carpeta, en su carpeta madre o en una carpeta hermana (p. ej. la de la minuta)."""
+    for c in (PROYECTO, PROYECTO.parent):
         if (c / NOMBRE_LANZADOR).exists():
             return c / NOMBRE_LANZADOR
-    return None
+    return next(iter(sorted(PROYECTO.parent.glob(f"*/{NOMBRE_LANZADOR}"))), None)
 
 
 def correr_via_excel(argumentos=()):

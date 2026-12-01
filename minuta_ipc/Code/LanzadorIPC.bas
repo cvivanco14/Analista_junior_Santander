@@ -34,7 +34,7 @@ Private Const LOG_PYTHON As String = "Outputs\temporal\log_macro.txt"
 Private Const PEGAR As String = "Outputs\temporal\pegar.txt"
 Private Const TITULO As String = "Lanzador IPC"
 
-Private mSilencioso As Boolean, mMensajes As String, mPython As String, mMensajeDestino As String
+Private mSilencioso As Boolean, mMensajes As String, mPython As String, mMensajeDestino As String, mPaso As String
 
 Public Sub ActualizarMinutaIPC()
     Actualizar "minuta_ipc", "minuta_ipc.py", "", ""
@@ -55,7 +55,7 @@ Public Function EjecutarDesdePython(ByVal carpeta As String, ByVal python As Str
     EjecutarDesdePython = mMensajes
     GoTo Fin
 Fallo:
-    EjecutarDesdePython = mMensajes & "ERROR en la macro: " & Err.Description
+    EjecutarDesdePython = mMensajes & "ERROR en la macro (" & mPaso & "): " & Err.Description
 Fin:
     mSilencioso = False
     mPython = ""
@@ -75,6 +75,7 @@ Private Sub Actualizar(ByVal proyecto As String, ByVal script As String, ByVal c
     End If
 
     ' 1. Descargas
+    mPaso = "descargas"
     resumen = DescargarTodo(carpeta)
     If Left(resumen, 6) = "ERROR:" Then
         Aviso Mid(resumen, 7), vbCritical
@@ -82,6 +83,7 @@ Private Sub Actualizar(ByVal proyecto As String, ByVal script As String, ByVal c
     End If
 
     ' 2. Python (sin red)
+    mPaso = "correr Python"
     If Len(Dir(carpeta & "\" & PEGAR)) > 0 Then Kill carpeta & "\" & PEGAR
     Application.StatusBar = "Corriendo " & script & " (puede tardar unos minutos)..."
     codigo = CorrerPython(carpeta, script, argumentos)
@@ -94,6 +96,7 @@ Private Sub Actualizar(ByVal proyecto As String, ByVal script As String, ByVal c
     End If
 
     ' 3. Pegar en Base_IPC.xlsx
+    mPaso = "pegar en Base_IPC"
     pegados = PegarSegunInstrucciones(carpeta)
     If Left(pegados, 6) = "ERROR:" Then
         Aviso Mid(pegados, 7) & vbCrLf & vbCrLf & resumen, vbExclamation
@@ -267,13 +270,17 @@ Private Function PegarSegunInstrucciones(ByVal carpeta As String) As String
     For i = 0 To UBound(lineas)
         campos = Split(lineas(i), ";")
         If UBound(campos) >= 1 Then
+            mPaso = "abrir " & campos(1)
             Set destino = AbrirDestino(campos(1), campos(0), abierto)
             If destino Is Nothing Then
                 PegarSegunInstrucciones = "ERROR:" & mMensajeDestino & vbCrLf & "Los resultados quedaron en " & campos(0)
                 Exit Function
             End If
-            RespaldarLibro destino
+            mPaso = "respaldo de " & destino.Name
+            RespaldarLibro destino, Padre(campos(1))
+            mPaso = "pegar hojas en " & destino.Name
             PegarResultados campos(0), destino
+            mPaso = "guardar " & destino.Name
             destino.Save
             If mSilencioso And Not abierto Then
                 destino.Close SaveChanges:=False                  ' ya se guardó; Excel corre oculto
@@ -361,9 +368,10 @@ Private Sub PegarResultados(ByVal rutaNuevo As String, ByVal libro As Workbook)
     Application.ScreenUpdating = True
 End Sub
 
-Private Sub RespaldarLibro(ByVal libro As Workbook)
+Private Sub RespaldarLibro(ByVal libro As Workbook, ByVal carpetaLocal As String)
+    ' carpetaLocal: ruta C:\... del libro (en carpetas sincronizadas de SharePoint/OneDrive, libro.Path es https://...)
     Dim dirResp As String, nombre As String, ext As String
-    dirResp = libro.Path & "\respaldo"
+    dirResp = carpetaLocal & "\respaldo"
     CrearCarpeta dirResp
     nombre = libro.Name
     ext = Mid(nombre, InStrRev(nombre, "."))
