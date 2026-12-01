@@ -29,10 +29,10 @@ Uso (no hay que editar nada; en Spyder basta F5):
     python proyeccion_ipc.py --solo-scraping # solo la foto diaria de precios de supermercados (correr todos los días)
     python proyeccion_ipc.py --desde-macro   # sin red: lo llama la macro de Excel ActualizarProyeccionIPC
 
-Si el cortafuego no deja que Python descargue: usar la macro Code\ActualizarProyeccionIPC.bas desde
-Outputs\IPC_Chile_Proyecciones.xlsm. Excel descarga lo listado en Inputs\descargas_macro.csv (INE, BDE y
-supermercados), corre este script con --desde-macro y pega Outputs\temporal\IPC_Chile_Proyecciones_nuevo.xlsx en el
-libro abierto, conservando las hojas y columnas propias (con respaldo en Outputs\respaldo).
+Si el cortafuego no deja que Python descargue: usar la macro Code\ActualizarProyeccionIPC.bas desde un libro
+lanzador .xlsm (p. ej. proyeccion_ipc\Actualizar_Proyeccion_IPC.xlsm). Excel descarga lo listado en Inputs\descargas_macro.csv (INE, BDE y
+supermercados), corre este script con --desde-macro y pega Outputs\temporal\IPC_Chile_Proyecciones_nuevo.xlsx en
+Outputs\IPC_Chile_Proyecciones.xlsx, conservando las hojas y columnas propias (con respaldo en Outputs\respaldo).
 El libro de Outputs nunca se reemplaza: se pegan las hojas del script en el libro existente (.xlsm si existe).
 
 Credenciales del BCCh (una vez por computador; nunca se escriben en este archivo). API Key Token:

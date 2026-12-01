@@ -10,15 +10,16 @@ Option Explicit
 '      búsqueda de los supermercados (nowcast de alimentos).
 '   2. Corre Code\proyeccion_ipc.py --desde-macro (sin red): procesa lo descargado, reestima los modelos y
 '      deja los resultados en Outputs\temporal\IPC_Chile_Proyecciones_nuevo.xlsx.
-'   3. Pega esos resultados en ESTE libro, hoja por hoja (fórmulas, valores y formatos desde A1). Las hojas
-'      que no genera el script, y las columnas a la derecha de lo que escribe, no se tocan.
-'   4. Deja un respaldo en Outputs\respaldo\ y guarda este libro (no lo reemplaza por uno nuevo).
+'   3. Abre Outputs\IPC_Chile_Proyecciones.xlsx (tu libro, que sigue siendo .xlsx), deja un respaldo en
+'      Outputs\respaldo\ y pega esos resultados hoja por hoja (fórmulas, valores y formatos desde A1). Las
+'      hojas que no genera el script, y las columnas a la derecha de lo que escribe, no se tocan.
+'   4. Guarda el libro (no lo reemplaza por uno nuevo) y lo deja abierto.
 '
-' Instalación (una vez):
-'   - Abrir Outputs\IPC_Chile_Proyecciones.xlsx y guardarlo como "Libro de Excel habilitado para macros"
-'     (IPC_Chile_Proyecciones.xlsm) en la misma carpeta Outputs.
-'   - Alt+F11 > Archivo > Importar archivo... > Code\ActualizarProyeccionIPC.bas.
-'   - Opcional: un botón (Programador > Insertar > Botón) asignado a ActualizarProyeccionIPC.
+' Instalación (una vez), en un libro lanzador aparte:
+'   - Libro en blanco > Alt+F11 > Archivo > Importar archivo... > Code\ActualizarProyeccionIPC.bas.
+'   - Guardarlo como "Libro de Excel habilitado para macros" en la carpeta proyeccion_ipc (p. ej.
+'     Actualizar_Proyeccion_IPC.xlsm), junto a Code, Inputs y Outputs.
+'   - Opcional: un botón (Insertar > Formas, clic derecho > Asignar macro) con ActualizarProyeccionIPC.
 '
 ' Variables de entorno (opcionales):
 '   BCCH_USER / BCCH_PASS   usuario y clave de la API de la BDE. Sin ellas no se actualizan las series
@@ -32,6 +33,7 @@ Private Const ARCHIVO_SCRIPT As String = "Code\proyeccion_ipc.py"
 Private Const LIBRO_NUEVO As String = "Outputs\temporal\IPC_Chile_Proyecciones_nuevo.xlsx"
 Private Const MANIFIESTO As String = "Inputs\descargas_macro.csv"
 Private Const LOG_PYTHON As String = "Outputs\temporal\log_macro.txt"
+Private Const LIBRO_DESTINO As String = "Outputs\IPC_Chile_Proyecciones.xlsx"
 
 Public Sub ActualizarProyeccionIPC()
     Dim carpeta As String, resumen As String, codigo As Long
@@ -40,7 +42,7 @@ Public Sub ActualizarProyeccionIPC()
     If carpeta = "" Then Exit Sub
 
     If MsgBox("Se descargarán los datos del INE, la BDE y los supermercados, se correrá el modelo y se " & _
-              "actualizará este libro (con respaldo previo)." & vbCrLf & vbCrLf & "Carpeta del proyecto:" & _
+              "actualizará " & LIBRO_DESTINO & " (con respaldo previo)." & vbCrLf & vbCrLf & "Carpeta del proyecto:" & _
               vbCrLf & carpeta & vbCrLf & vbCrLf & "¿Continuar?", vbQuestion + vbOKCancel, _
               "Actualizar Proyección IPC") <> vbOK Then Exit Sub
 
@@ -63,10 +65,14 @@ Public Sub ActualizarProyeccionIPC()
         Exit Sub
     End If
 
-    ' 3. Respaldo, pegar resultados y guardar
-    RespaldarLibro carpeta
-    PegarResultados carpeta & "\" & LIBRO_NUEVO
-    ThisWorkbook.Save
+    ' 3. Abrir el libro de trabajo, respaldo, pegar resultados y guardar
+    Dim destino As Workbook
+    Set destino = AbrirDestino(carpeta)
+    If destino Is Nothing Then Exit Sub
+    RespaldarLibro carpeta, destino
+    PegarResultados carpeta & "\" & LIBRO_NUEVO, destino
+    destino.Save
+    destino.Activate
 
     MsgBox "Proyección IPC actualizada." & vbCrLf & vbCrLf & resumen & vbCrLf & vbCrLf & _
            UltimasLineas(carpeta & "\" & LOG_PYTHON, 6), vbInformation, "Actualizar Proyección IPC"
@@ -211,7 +217,38 @@ End Function
 ' ------------------------------------------------------------------------------------------------------
 ' Pegar resultados en este libro
 ' ------------------------------------------------------------------------------------------------------
-Private Sub PegarResultados(ByVal rutaNuevo As String)
+Private Function AbrirDestino(ByVal carpeta As String) As Workbook
+    ' Libro de trabajo: este mismo si la macro está dentro de él; si no, Outputs\IPC_Chile_Proyecciones.xlsx
+    ' (se usa si ya está abierto; si no existe, se crea copiando el de la corrida).
+    Dim ruta As String, wb As Workbook, nombre As String
+    If LCase(Left(ThisWorkbook.Name, 22)) = "ipc_chile_proyecciones" Then
+        Set AbrirDestino = ThisWorkbook
+        Exit Function
+    End If
+    ruta = carpeta & "\" & LIBRO_DESTINO
+    nombre = Mid(ruta, InStrRev(ruta, "\") + 1)
+    For Each wb In Workbooks
+        If LCase(wb.Name) = LCase(nombre) Then
+            Set AbrirDestino = wb
+            Exit Function
+        End If
+    Next wb
+    If Len(Dir(ruta)) = 0 Then FileCopy carpeta & "\" & LIBRO_NUEVO, ruta
+    On Error GoTo Fallo
+    Set AbrirDestino = Workbooks.Open(ruta, UpdateLinks:=0)
+    If AbrirDestino.ReadOnly Then
+        MsgBox ruta & " está abierto por otra persona o es de solo lectura; no se actualizó." & vbCrLf & _
+               "Los resultados quedaron en " & carpeta & "\" & LIBRO_NUEVO, vbExclamation, "Actualizar Proyección IPC"
+        AbrirDestino.Close SaveChanges:=False
+        Set AbrirDestino = Nothing
+    End If
+    Exit Function
+Fallo:
+    MsgBox "No pude abrir " & ruta & ": " & Err.Description, vbCritical, "Actualizar Proyección IPC"
+    Set AbrirDestino = Nothing
+End Function
+
+Private Sub PegarResultados(ByVal rutaNuevo As String, ByVal libro As Workbook)
     Dim src As Workbook, hs As Worksheet, hd As Worksheet
     Dim nf As Long, nc As Long, previo As Long, calc As Long
 
@@ -223,14 +260,14 @@ Private Sub PegarResultados(ByVal rutaNuevo As String)
 
     ' primero se crean las hojas que falten, para que las fórmulas entre hojas encuentren sus referencias
     For Each hs In src.Worksheets
-        If Not ExisteHoja(hs.Name) Then
-            ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count)).Name = hs.Name
+        If Not ExisteHoja(libro, hs.Name) Then
+            libro.Worksheets.Add(After:=libro.Worksheets(libro.Worksheets.Count)).Name = hs.Name
         End If
     Next hs
 
     For Each hs In src.Worksheets
         Application.StatusBar = "Pegando hoja " & hs.Name & "..."
-        Set hd = ThisWorkbook.Worksheets(hs.Name)
+        Set hd = libro.Worksheets(hs.Name)
         With hs.UsedRange
             nf = .Row + .Rows.Count - 1
             nc = .Column + .Columns.Count - 1
@@ -256,13 +293,13 @@ Private Sub PegarResultados(ByVal rutaNuevo As String)
     Application.ScreenUpdating = True
 End Sub
 
-Private Sub RespaldarLibro(ByVal carpeta As String)
+Private Sub RespaldarLibro(ByVal carpeta As String, ByVal libro As Workbook)
     Dim dirResp As String, nombre As String, ext As String
     dirResp = carpeta & "\Outputs\respaldo"
     CrearCarpeta dirResp
-    nombre = ThisWorkbook.Name
+    nombre = libro.Name
     ext = Mid(nombre, InStrRev(nombre, "."))
-    ThisWorkbook.SaveCopyAs dirResp & "\" & Left(nombre, InStrRev(nombre, ".") - 1) & "_" & _
+    libro.SaveCopyAs dirResp & "\" & Left(nombre, InStrRev(nombre, ".") - 1) & "_" & _
                             Format(Now, "yyyymmdd_hhnn") & ext
 End Sub
 
@@ -295,6 +332,7 @@ Private Function CarpetaProyecto() As String
     ThisWorkbook.Names("CarpetaProyectoIPC").Delete
     On Error GoTo 0
     ThisWorkbook.Names.Add Name:="CarpetaProyectoIPC", RefersTo:="=""" & p & """", Visible:=False
+    ThisWorkbook.Save                             ' para que el lanzador recuerde la carpeta
     CarpetaProyecto = p
 End Function
 
@@ -315,10 +353,10 @@ Private Sub CrearCarpeta(ByVal ruta As String)
     fso.CreateFolder ruta
 End Sub
 
-Private Function ExisteHoja(ByVal nombre As String) As Boolean
+Private Function ExisteHoja(ByVal libro As Workbook, ByVal nombre As String) As Boolean
     Dim h As Object
     On Error Resume Next
-    Set h = ThisWorkbook.Worksheets(nombre)
+    Set h = libro.Worksheets(nombre)
     ExisteHoja = Not h Is Nothing
 End Function
 

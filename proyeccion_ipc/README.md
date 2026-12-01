@@ -41,19 +41,20 @@ rechaza la credencial, el script dice de dónde la tomó y cómo corregirla, sin
 Excel sí puede descargar (igual que la macro `DescargarIPC_INE`), así que la macro hace las descargas y Python corre
 sin red:
 
-1. **Una vez:** abrir `Outputs/IPC_Chile_Proyecciones.xlsx`, *Guardar como* → *Libro de Excel habilitado para
-   macros* (`IPC_Chile_Proyecciones.xlsm`, en la misma carpeta `Outputs`). Alt+F11 → *Archivo* → *Importar
-   archivo…* → `Code/ActualizarProyeccionIPC.bas`. Opcional: un botón asignado a `ActualizarProyeccionIPC`.
-2. **Cada mes** (desde el día de publicación del IPC, el 8): abrir el `.xlsm` y correr `ActualizarProyeccionIPC`.
+1. **Una vez:** crear un libro lanzador aparte (tu libro de resultados sigue siendo `.xlsx`): libro en blanco →
+   Alt+F11 → *Archivo* → *Importar archivo…* → `Code/ActualizarProyeccionIPC.bas` → guardarlo como *Libro de Excel
+   habilitado para macros* en la carpeta `proyeccion_ipc` (p. ej. `Actualizar_Proyeccion_IPC.xlsm`). Opcional: un
+   botón (*Insertar → Formas*, clic derecho → *Asignar macro…* → `ActualizarProyeccionIPC`).
+2. **Cada mes** (desde el día de publicación del IPC, el 8): abrir el lanzador y correr `ActualizarProyeccionIPC`.
    La macro:
    - descarga lo listado en `Inputs/descargas_macro.csv`: los 3 Excel del IPC del INE (a `Inputs/INE`), las series
      de la BDE como JSON (a `Inputs/BDE/json`, solo si existen las variables `BCCH_USER` y `BCCH_PASS`; si no, se
      usan las series anteriores) y las búsquedas de supermercados (a `Inputs/Supermercados/html/AAAA-MM-DD`);
    - corre `python Code/proyeccion_ipc.py --desde-macro` (sin red; log en `Outputs/temporal/log_macro.txt`), que
      deja los resultados en `Outputs/temporal/IPC_Chile_Proyecciones_nuevo.xlsx`;
-   - guarda un respaldo del libro en `Outputs/respaldo/` y **pega** cada hoja del script en el libro abierto
+   - abre `Outputs/IPC_Chile_Proyecciones.xlsx`, guarda un respaldo en `Outputs/respaldo/` y **pega** cada hoja del script
      (fórmulas, valores y formatos desde A1; se vacían las filas que sobran). Las hojas propias y las columnas a la
-     derecha de lo que escribe el script no se tocan. Luego guarda el mismo libro (no lo reemplaza).
+     derecha de lo que escribe el script no se tocan. Luego guarda ese mismo libro (no lo reemplaza) y lo deja abierto.
 3. Variables opcionales: `PYTHON_IPC` (ruta de `python.exe` si no está en las ubicaciones habituales de Anaconda) y
    `PROYECCION_IPC_DIR` (carpeta del proyecto, si Excel no la encuentra; si no, la pide una vez y la recuerda).
 
