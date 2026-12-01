@@ -88,6 +88,7 @@ def _leer_ine(ruta: Path) -> pd.DataFrame:
 
 
 def cargar(datos: Path, insumos: Path) -> dict:
+    """Índices del INE, agregados con la matriz de volátiles e insumos fijos."""
     ine = pd.concat([_leer_ine(datos / "ipc-referencial-2023.xlsx"), _leer_ine(datos / "ipc-base-2023.xlsx")])
     ine = ine.drop_duplicates(["periodo", "div", "grp", "clase", "subclase", "prod", "glosa"], keep="last")
 
@@ -96,6 +97,9 @@ def cargar(datos: Path, insumos: Path) -> dict:
     prod["codigo"] = (prod[["div", "grp", "clase", "subclase", "prod"]].astype(str).agg("".join, axis=1)
                       .astype(int))
     indices = prod.pivot_table(index="periodo", columns="codigo", values="indice").sort_index()
+    # subclase de cada producto (código como en Base_IPC.xlsx, p. ej. "1111" o "13111")
+    subclase_de = (prod.drop_duplicates("codigo").set_index("codigo")[["div", "grp", "clase", "subclase"]]
+                   .astype(str).agg("".join, axis=1))
 
     mat = pd.read_csv(insumos / "matriz_productos.csv").set_index("codigo")
     faltan = set(mat.index) ^ set(indices.columns)
@@ -129,7 +133,7 @@ def cargar(datos: Path, insumos: Path) -> dict:
         "general_ine": general, "indices": indices, "matriz": mat, "pesos": pesos,
         "agregados": agregados, "hist": hist, "pesos18": pesos18,
         "dif_hist": pd.read_csv(insumos / "difusion_historica.csv"),
-        "alim18": alim18, "alim23": alim23,
+        "alim18": alim18, "alim23": alim23, "subclase_de": subclase_de,
     }
 
 

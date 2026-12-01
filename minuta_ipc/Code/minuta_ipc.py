@@ -49,7 +49,9 @@ DATOS = INPUTS / "INE"           # Excel descargados del INE
 FIGURAS = OUTPUTS / "figuras"    # PNG intermedios
 SALIDA = OUTPUTS                 # PDF de la minuta
 BASE_XLSX = OUTPUTS / "Base_IPC.xlsx"  # libro de trabajo compartido con la proyección (se pega, no se reemplaza)
-BASE_NUEVA = OUTPUTS / "temporal" / "Base_IPC_minuta.xlsx"  # hojas de la minuta de esta corrida, para pegar
+BASE_NUEVA = OUTPUTS / "temporal" / "Base_IPC_minuta.xlsx"  # Cuadro 1, Cuadro 2 y CBA, para pegar como hojas
+BASE_CELDAS = OUTPUTS / "temporal" / "Base_IPC_minuta_indices.xlsx"  # meses publicados para Indices y Productos
+MESES_INDICES = 12             # meses publicados que se escriben en Indices y Productos de Base_IPC.xlsx
 MANIFIESTO = INPUTS / "descargas_macro.csv"  # lo que descarga la macro de Excel si hay cortafuego
 SUBCLASES_XLSX = OUTPUTS / "IPC_Base_Subclases.xlsx"  # datos de los gráficos del anexo de subclases
 sys.path.insert(0, str(CODE))    # para importar los módulos hermanos aunque se corra desde otra carpeta
@@ -335,7 +337,7 @@ def generar_figuras(m: Mes):
     t = lambda x: f"Gráfico {len(figs) + 1}: {x}"  # noqa: E731
     nota_bc = "Fuente: INE y Banco Central de Chile."
     cc = ipc.CAMBIO_CANASTA
-    m.datos = {}  # hoja de Base_IPC.xlsx -> DataFrame con los datos de cada gráfico
+    m.datos = {}  # datos de cada gráfico (nombre -> DataFrame)
 
     def guardar(nombre, columnas: dict):
         m.datos[f"G{len(figs) + 1} {nombre}"] = pd.DataFrame(columnas)
@@ -405,54 +407,65 @@ def _sin_html(x):
     return re.sub(r"<[^>]+>", "", str(x)).replace("&nbsp;", " ") if isinstance(x, str) else x
 
 
-def guardar_base(m: Mes, ruta=BASE_NUEVA):
-    """Hojas de la minuta para Base_IPC.xlsx: una por gráfico (G1, G2, ...) y por cuadro, más "Índice minuta".
-    Se escriben en un libro aparte (ruta) que luego se pega en Base_IPC.xlsx sin tocar sus otras hojas."""
+def guardar_base(m: Mes, ruta=BASE_NUEVA, ruta_celdas=BASE_CELDAS):
+    """Lo que la minuta deja en Base_IPC.xlsx:
+    * hojas Cuadro 1, Cuadro 2 (como en el PDF) y CBA (costo y variaciones de la Canasta Básica de Alimentos), que
+      se pegan completas desde A1 (libro `ruta`);
+    * los índices publicados de los últimos MESES_INDICES meses en las hojas Indices (172 subclases) y Productos
+      (283 productos) de la proyección: solo se reemplazan esas celdas, buscando el mes en la fila 1 y el código en
+      la columna A (libro `ruta_celdas`). Las fórmulas de los meses proyectados siguientes quedan igual y se
+      encadenan al dato efectivo.
+    Las demás hojas del libro no se tocan."""
     from openpyxl.styles import Alignment, Font, PatternFill
+
+    def encabezado(ws):
+        for celda in ws[1]:
+            celda.font = Font(bold=True)
+            celda.fill = PatternFill("solid", start_color="CCEAFF")
+            celda.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
     hojas = {}
     for nombre, (tit, filas, nota) in {"Cuadro 1": cuadro_agregados(m), "Cuadro 2": cuadro_productos(m)}.items():
         enc = [_sin_html(c).replace("\n", " ") for c in filas[0]]
         enc[0] = enc[0] or "Agregado"
-        hojas[nombre] = (pd.DataFrame([[_sin_html(c) for c in f] for f in filas[1:]], columns=enc), tit, False)
-    for nombre, df in m.datos.items():
-        df = df.copy()
-        if isinstance(df.index, pd.PeriodIndex):
-            df.index = df.index.to_timestamp()
-            df.index.name = "Fecha"
-        elif nombre.split(" ", 1)[1].startswith("Dif"):
-            df.index = [MESES_LARGOS[i - 1][:3] for i in df.index]
-            df.index.name = "Mes"
-        else:
-            df.index.name = "Agregado"
-        hojas[nombre[:31]] = (df.reset_index(), nombre, True)
+        hojas[nombre] = pd.DataFrame([[_sin_html(c) for c in f] for f in filas[1:]], columns=enc)
+    c = m.cba.loc[pd.Period(INICIO_GRAFICOS, "M"):m.p]
+    cba = pd.DataFrame({"CBA ($ por persona)": c, "Var. % m/m": (m.cba / m.cba.shift(1) - 1) * 100,
+                        "Var. % a/a": (m.cba / m.cba.shift(12) - 1) * 100}).loc[c.index]
+    cba.index = cba.index.to_timestamp()
+    hojas["CBA"] = cba.rename_axis("Fecha").reset_index()
 
-    indice = pd.DataFrame({"Hoja": list(hojas), "Contenido": [t for _, t, _ in hojas.values()]})
     ruta.parent.mkdir(parents=True, exist_ok=True)
     try:
         with pd.ExcelWriter(ruta, engine="openpyxl") as xl:
-            indice.to_excel(xl, sheet_name="Índice minuta", index=False)
-            xl.sheets["Índice minuta"].column_dimensions["A"].width = 30
-            xl.sheets["Índice minuta"].column_dimensions["B"].width = 90
-            for hoja, (df, _, es_grafico) in hojas.items():
+            for hoja, df in hojas.items():
                 df.to_excel(xl, sheet_name=hoja, index=False)
                 ws = xl.sheets[hoja]
-                for celda in ws[1]:
-                    celda.font = Font(bold=True)
-                    celda.fill = PatternFill("solid", start_color="CCEAFF")
-                    celda.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+                encabezado(ws)
                 ws.freeze_panes = "B2"
-                ws.column_dimensions["A"].width = 14 if es_grafico else 32
+                ws.column_dimensions["A"].width = 14 if hoja == "CBA" else 32
                 for col in ws.iter_cols(min_col=2, max_col=ws.max_column):
-                    ws.column_dimensions[col[0].column_letter].width = 14
-                if es_grafico:
+                    ws.column_dimensions[col[0].column_letter].width = 16
+                if hoja == "CBA":
                     for fila in ws.iter_rows(min_row=2):
-                        if hasattr(fila[0].value, "year"):
-                            fila[0].number_format = "mmm-yyyy"
-                        for celda in fila[1:]:
+                        fila[0].number_format = "mmm-yyyy"
+                        fila[1].number_format = "#,##0"
+                        for celda in fila[2:]:
                             celda.number_format = "0.00"
+
+        # Indices (subclases) y Productos: índice 2023=100 de los últimos meses publicados
+        I, sub = m.d["indices"], m.d["subclase_de"]
+        meses = [q for q in I.index if q <= m.p][-MESES_INDICES:]
+        w = m.d["matriz"]["ponderacion"]
+        sc = pd.DataFrame({cod: (I.loc[meses, g.index] * w[g.index]).sum(axis=1) / w[g.index].sum()
+                           for cod, g in sub.reindex(I.columns).groupby(sub.reindex(I.columns))})
+        with pd.ExcelWriter(ruta_celdas, engine="openpyxl") as xl:
+            for hoja, tabla, cod in [("Indices", sc, "Código subclase"), ("Productos", I.loc[meses], "Código producto")]:
+                df = tabla.round(4).T
+                df.columns = [q.strftime("%Y-%m") for q in df.columns]
+                df.rename_axis(cod).reset_index().to_excel(xl, sheet_name=hoja, index=False)
     except PermissionError:
-        print(f"Aviso: no pude guardar {ruta} porque está abierto. Ciérralo y vuelve a correr.")
+        print(f"Aviso: no pude guardar {ruta}. Ciérralo y vuelve a correr.")
         return None
     return ruta
 
@@ -611,10 +624,12 @@ def main():
     print(f"Listo: {ruta}")
     if guardar_base(m):
         if args.desde_macro:                       # la macro de Excel pega en Base_IPC.xlsx
-            cortafuego.dejar_para_la_macro(PROYECTO, [(BASE_NUEVA, BASE_XLSX)])
-            print(f"Datos de los gráficos: {BASE_NUEVA} (la macro los pega en {BASE_XLSX})")
+            cortafuego.dejar_para_la_macro(PROYECTO, [(BASE_NUEVA, BASE_XLSX, "hojas"),
+                                                      (BASE_CELDAS, BASE_XLSX, "celdas")])
+            print(f"Cuadros, CBA e índices en {BASE_NUEVA.parent} (la macro los pega en {BASE_XLSX})")
         else:
             cortafuego.actualizar_libro(BASE_NUEVA, BASE_XLSX)
+            cortafuego.actualizar_celdas(BASE_CELDAS, BASE_XLSX)
 
 
 if __name__ == "__main__":

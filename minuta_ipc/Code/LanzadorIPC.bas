@@ -260,7 +260,8 @@ End Function
 ' Pegar resultados en Base_IPC.xlsx
 ' ------------------------------------------------------------------------------------------------------
 Private Function PegarSegunInstrucciones(ByVal carpeta As String) As String
-    ' pegar.txt (lo escribe Python): una línea por libro, "libro de resultados;libro de trabajo"
+    ' pegar.txt (lo escribe Python): una línea por libro, "libro de resultados;libro de trabajo;modo", con modo
+    ' "hojas" (hojas completas desde A1) o "celdas" (solo las celdas de cada mes y código; Indices y Productos)
     Dim lineas() As String, campos() As String, i As Long, destino As Workbook, abierto As Boolean, salida As String
     If Len(Dir(carpeta & "\" & PEGAR)) = 0 Then
         PegarSegunInstrucciones = "ERROR:Python no dejó " & carpeta & "\" & PEGAR & "; no se pegó nada."
@@ -278,8 +279,18 @@ Private Function PegarSegunInstrucciones(ByVal carpeta As String) As String
             End If
             mPaso = "respaldo de " & destino.Name
             RespaldarLibro destino, Padre(campos(1))
-            mPaso = "pegar hojas en " & destino.Name
-            PegarResultados campos(0), destino
+            If UBound(campos) >= 2 Then
+                If Trim(campos(2)) = "celdas" Then
+                    mPaso = "actualizar celdas en " & destino.Name
+                    ActualizarCeldas campos(0), destino
+                Else
+                    mPaso = "pegar hojas en " & destino.Name
+                    PegarResultados campos(0), destino
+                End If
+            Else
+                mPaso = "pegar hojas en " & destino.Name
+                PegarResultados campos(0), destino
+            End If
             mPaso = "guardar " & destino.Name
             destino.Save
             If mSilencioso And Not abierto Then
@@ -352,7 +363,7 @@ Private Sub PegarResultados(ByVal rutaNuevo As String, ByVal libro As Workbook)
         End With
         If previo > nf Then hd.Range(hd.Cells(nf + 1, 1), hd.Cells(previo, nc)).ClearContents
         ' fórmulas y valores (la propiedad Formula usa la sintaxis en inglés, igual en ambos libros)
-        hd.Range(hd.Cells(1, 1), hd.Cells(nf, nc)).Formula = hs.Range(hs.Cells(1, 1), hs.Cells(nf, nc)).Formula
+        hd.Range(hd.Cells(1, 1), hd.Cells(nf, nc)).Formula = FormulasConTexto(hs.Range(hs.Cells(1, 1), hs.Cells(nf, nc)))
         ' formatos y anchos de columna
         hs.Range(hs.Cells(1, 1), hs.Cells(nf, nc)).Copy
         hd.Range("A1").PasteSpecial Paste:=xlPasteFormats
@@ -365,6 +376,93 @@ Private Sub PegarResultados(ByVal rutaNuevo As String, ByVal libro As Workbook)
     Application.Calculate
     Application.StatusBar = False
     Application.DisplayAlerts = True
+    Application.ScreenUpdating = True
+End Sub
+
+Private Function FormulasConTexto(ByVal rango As Range) As Variant
+    ' Fórmulas del rango, con los textos marcados con ' para que Excel no los convierta (p. ej. "2026-11" en fecha).
+    Dim f As Variant, v As Variant, i As Long, j As Long
+    If rango.Cells.Count = 1 Then
+        ReDim f(1 To 1, 1 To 1): ReDim v(1 To 1, 1 To 1)
+        f(1, 1) = rango.Formula: v(1, 1) = rango.Value
+    Else
+        f = rango.Formula: v = rango.Value
+    End If
+    For i = 1 To UBound(f, 1)
+        For j = 1 To UBound(f, 2)
+            If VarType(v(i, j)) = vbString And Left(f(i, j), 1) <> "=" And f(i, j) <> "" Then f(i, j) = "'" & f(i, j)
+        Next j
+    Next i
+    FormulasConTexto = f
+End Function
+
+Private Function Clave(ByVal v As Variant) As String
+    ' Clave comparable de un mes o código: fechas como AAAA-MM; números enteros sin decimales.
+    If VarType(v) = vbDate Then
+        Clave = Format(v, "yyyy-mm")
+    ElseIf IsNumeric(v) And VarType(v) <> vbString Then
+        Clave = CStr(CDbl(v))
+    Else
+        Clave = Trim(CStr(v))
+    End If
+End Function
+
+Private Sub ActualizarCeldas(ByVal rutaNuevo As String, ByVal libro As Workbook)
+    ' Cada hoja de rutaNuevo trae meses en la fila 1 (desde B) y códigos en la columna A. Se escribe cada valor en la
+    ' hoja del mismo nombre del libro, en la celda cuyo mes (fila 1) y código (columna A) coinciden; se reemplazan
+    ' las fórmulas de proyección de esos meses y se les quita el sombreado. No se toca nada más.
+    Dim src As Workbook, hs As Worksheet, hd As Worksheet, calc As Long
+    Dim nfS As Long, ncS As Long, ncD As Long, nfD As Long, j As Long, i As Long, jd As Variant, id As Variant
+    Dim cab As Object, cod As Object, v As Variant, k As Variant
+
+    calc = Application.Calculation
+    Application.ScreenUpdating = False
+    Application.Calculation = xlCalculationManual
+    Set src = Workbooks.Open(rutaNuevo, UpdateLinks:=0, ReadOnly:=True)
+    For Each hs In src.Worksheets
+        If ExisteHoja(libro, hs.Name) Then
+            Application.StatusBar = "Actualizando " & hs.Name & "..."
+            Set hd = libro.Worksheets(hs.Name)
+            nfS = hs.Cells(hs.Rows.Count, 1).End(xlUp).Row
+            ncS = hs.Cells(1, hs.Columns.Count).End(xlToLeft).Column
+            nfD = hd.Cells(hd.Rows.Count, 1).End(xlUp).Row
+            ncD = hd.Cells(1, hd.Columns.Count).End(xlToLeft).Column
+            Set cab = CreateObject("Scripting.Dictionary")
+            Set cod = CreateObject("Scripting.Dictionary")
+            For j = 1 To ncD
+                k = Clave(hd.Cells(1, j).Value)
+                If Not cab.Exists(k) Then cab.Add k, j
+            Next j
+            For i = 2 To nfD
+                k = Clave(hd.Cells(i, 1).Value)
+                If k <> "" And Not cod.Exists(k) Then cod.Add k, i
+            Next i
+            For j = 2 To ncS
+                k = Clave(hs.Cells(1, j).Value)
+                If cab.Exists(k) Then
+                    jd = cab(k)
+                    If jd > 2 Then
+                        For i = 2 To nfS
+                            v = hs.Cells(i, j).Value
+                            k = Clave(hs.Cells(i, 1).Value)
+                            If Not IsEmpty(v) And cod.Exists(k) Then
+                                id = cod(k)
+                                hd.Cells(id, jd).Value = v
+                                hd.Cells(id, jd).Interior.Pattern = xlNone
+                            End If
+                        Next i
+                        hd.Cells(1, jd).Interior.Color = hd.Cells(1, jd - 1).Interior.Color   ' encabezado de mes efectivo
+                    End If
+                End If
+            Next j
+        Else
+            Aviso "Base_IPC.xlsx no tiene la hoja " & hs.Name & "; se omite (corre la proyección para crearla)."
+        End If
+    Next hs
+    src.Close SaveChanges:=False
+    Application.Calculation = calc
+    Application.Calculate
+    Application.StatusBar = False
     Application.ScreenUpdating = True
 End Sub
 

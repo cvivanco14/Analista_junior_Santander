@@ -75,12 +75,21 @@ script (`ENAP_INFORMES`): se agrega una fila por informe semanal.
 
 ## Hojas de la proyección en `Base_IPC.xlsx`
 
+La proyección pega en `Base_IPC.xlsx` solo estas hojas (lista `HOJAS_BASE` del script): `Perfil_Agregados`,
+`Agregados`, `Var_mm`, `Var_12m`, `Indices`, `Productos`, `Var_mm_subclases`, `Incidencias`, `Difusion`,
+`Subclases`, `Matriz`, `Resumen_Proyecciones`, `Proy_mm`, `Nowcast_ENAP`, `Supermercados`, `Nowcast_backtest` y
+`Macro_BDE`. El libro completo de cada corrida (con `LEEME`, `Resumen`, `Modelo_agregados`,
+`Incidencias_bloques_A`, `Evaluacion`, `Test_DM` y `Fuentes`) queda en `Outputs/Proyeccion_IPC_completo.xlsx`.
+La Minuta IPC actualiza además, el día 8, las columnas del mes publicado en `Indices` y `Productos`.
+
+Detalle de las hojas:
+
 Hojas agregadas al estilo del Excel automatizado:
 
 - `Resumen_Proyecciones`: var. mensual y en 12 meses 2025-2027 de las 20 clases del BCCh (IPC, sin volátiles,
   bienes y servicios SV con sus subclases, volátiles con energía, electricidad, combustibles, alimentos, FyV y resto),
   más alimentos, energía y SAE del INE; memo con el Modelo A y la EEE, y dic/dic y promedios anuales.
-- `Perfiles_Analiticos`: m/m por mes calendario 2010-2027 de cada clase, con promedio 2010-2019 y 2013-2019,
+- `Perfil_Agregados`: m/m por mes calendario 2010-2027 de cada clase, con promedio 2010-2019 y 2013-2019,
   máximo, mínimo y rango. Hasta 2023 usa las series empalmadas de la hoja `Historia` del Excel automatizado; desde
   2024 se enlaza a `Var_mm`, así que la proyección se actualiza sola.
 - `Productos`: los 283 productos con su historia y la proyección = índice del último mes × variación de su

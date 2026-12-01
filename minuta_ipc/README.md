@@ -25,10 +25,15 @@ python minuta_ipc.py --via-excel     # cortafuego: Excel descarga (automático s
 - Antes de cada minuta, completar `EXPECTATIVAS` (y `COMENTARIO` si corresponde) al inicio de
   `minuta_ipc.py`.
 - Si falta algún insumo en `Inputs/`, el script lo avisa con la lista de archivos.
-- `Base_IPC.xlsx` **no se reescribe**: se pegan las hojas de la minuta (`Índice minuta`, `Cuadro 1`, `Cuadro 2` y
-  una hoja por gráfico, `G1 Inflación total`, `G2 Agregados mes`, ...) desde A1, con respaldo previo en
-  `Outputs/respaldo/`. Las demás hojas (las de la proyección del IPC y las propias), columnas, gráficos y fórmulas
-  se conservan. La proyección (`proyeccion_ipc/Code/proyeccion_ipc.py`) pega sus hojas en este mismo libro.
+- `Base_IPC.xlsx` **no se reescribe** (respaldo previo en `Outputs/respaldo/`). La minuta deja ahí:
+  - las hojas `Cuadro 1` y `Cuadro 2` (tal como salen en el PDF) y `CBA` (costo de la Canasta Básica de Alimentos
+    y sus variaciones m/m y a/a), que se pegan completas desde A1;
+  - los índices publicados de los últimos 12 meses en las hojas `Indices` (172 subclases) y `Productos` (283
+    productos) de la proyección: solo se reemplazan esas celdas (mes en la fila 1, código en la columna A). Así el
+    día 8 el mes recién publicado deja de ser fórmula de proyección y pasa a ser el dato del INE; los meses
+    siguientes siguen proyectados y se encadenan a él.
+  Las demás hojas (las de la proyección y las propias), columnas, gráficos y fórmulas se conservan. La proyección
+  (`proyeccion_ipc/Code/proyeccion_ipc.py`) pega sus hojas en este mismo libro.
 - `IPC_Base_Subclases.xlsx` trae los datos de los cuatro gráficos del anexo para las 172 subclases
   (una columna por subclase, en el orden del IPC): `Resumen` (peso, m/m, incidencia, a/a y
   clasificación analítica del mes), `Perfil prom 2013-19` y `Perfil de 2013-19` (promedio y desviación

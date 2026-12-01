@@ -4,7 +4,8 @@
   LanzadorIPC.bas) en un Excel oculto; la macro descarga lo listado en Inputs/descargas_macro.csv, vuelve a llamar
   al script con --desde-macro (sin red) y pega los resultados en Base_IPC.xlsx.
 * Base_IPC.xlsx nunca se reemplaza: se pegan solo las hojas que genera el script (fórmulas, valores y formatos
-  desde A1). Las demás hojas, columnas, gráficos y fórmulas del libro se conservan.
+  desde A1), o solo las celdas de los meses publicados en Indices y Productos. Las demás hojas, columnas, gráficos
+  y fórmulas del libro se conservan.
 """
 
 import shutil
@@ -86,11 +87,13 @@ def correr_via_excel(proyecto: Path, script: str, argumentos=()) -> None:
         sys.exit("La actualización a través de Excel no terminó bien (ver mensajes arriba).")
 
 
-def dejar_para_la_macro(proyecto: Path, pares) -> None:
-    """Outputs/temporal/pegar.txt: qué libro de resultados pega la macro en qué libro de trabajo."""
+def dejar_para_la_macro(proyecto: Path, instrucciones) -> None:
+    """Outputs/temporal/pegar.txt: qué libro de resultados pega la macro en qué libro de trabajo, y cómo:
+    "hojas" (hojas completas desde A1) o "celdas" (solo las celdas de cada mes y código, ver actualizar_celdas)."""
     ruta = proyecto / "Outputs" / "temporal" / "pegar.txt"
     ruta.parent.mkdir(parents=True, exist_ok=True)
-    ruta.write_text("\n".join(f"{Path(n).resolve()};{Path(d).resolve()}" for n, d in pares), encoding="utf-8")
+    ruta.write_text("\n".join(f"{Path(n).resolve()};{Path(d).resolve()};{modo}" for n, d, modo in instrucciones),
+                    encoding="utf-8")
 
 
 # ------------------------------------------------------------------ pegar en el libro de trabajo
@@ -148,7 +151,7 @@ def _pegar_con_excel(nuevo, destino):
             if previo > filas:
                 hd.range((filas + 1, 1), (previo, cols)).clear_contents()
             rango = hs.range((1, 1), (filas, cols))
-            hd.range((1, 1), (filas, cols)).formula = rango.formula
+            hd.range((1, 1), (filas, cols)).formula = _formulas_con_texto(rango)
             rango.api.Copy()
             hd.range((1, 1)).api.PasteSpecial(-4122)            # xlPasteFormats
             hd.range((1, 1)).api.PasteSpecial(8)                # xlPasteColumnWidths
@@ -161,6 +164,16 @@ def _pegar_con_excel(nuevo, destino):
         if app:
             app.quit()
 
+
+
+def _formulas_con_texto(rango):
+    """Fórmulas de un rango de xlwings, con los textos marcados con ' para que Excel no los convierta al pegarlos
+    (p. ej. el encabezado "2026-11" en una fecha)."""
+    f = rango.formula
+    f = ((f,),) if isinstance(f, str) else f
+    v = rango.options(ndim=2).value
+    return [["'" + fx if isinstance(vx, str) and fx and not fx.startswith("=") else fx for fx, vx in zip(ff, vv)]
+            for ff, vv in zip(f, v)]
 
 def _pegar_con_openpyxl(nuevo, destino):
     from copy import copy
@@ -186,3 +199,125 @@ def _pegar_con_openpyxl(nuevo, destino):
         hd.freeze_panes = hs.freeze_panes
     dst.calculation.fullCalcOnLoad = True
     dst.save(destino)
+
+
+# ------------------------------------------------------------------ actualizar celdas (Indices y Productos)
+def _texto(v):
+    """Clave comparable de un código o encabezado (1111, "1111" y 1111.0 dan "1111")."""
+    if hasattr(v, "strftime"):
+        return v.strftime("%Y-%m")
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    return "" if v is None else str(v).strip()
+
+
+def actualizar_celdas(nuevo: Path, destino: Path) -> None:
+    """Para cada hoja de `nuevo` (fila 1: meses "AAAA-MM"; columna A: códigos), escribe sus valores en la hoja del
+    mismo nombre de `destino`, en la celda cuyo encabezado (fila 1) y código (columna A) coinciden. Reemplaza las
+    fórmulas de proyección de esos meses por el dato publicado y les quita el sombreado; no toca nada más."""
+    if not destino.exists():
+        print(f"Aviso: no existe {destino}; Indices y Productos se actualizan cuando exista (corre la proyección).")
+        return
+    try:
+        n = _celdas_con_excel(nuevo, destino)
+        print(f"Excel: {destino} (Indices y Productos: {n} celdas con datos publicados)")
+    except PermissionError as e:
+        sys.exit(str(e))
+    except Exception as e:  # noqa: BLE001 - sin xlwings / Excel: openpyxl
+        if not isinstance(e, ImportError):
+            print(f"  Aviso: no pude usar Excel ({str(e)[:80]}); actualizo Indices y Productos con openpyxl.")
+        try:
+            n = _celdas_con_openpyxl(nuevo, destino)
+        except PermissionError:
+            sys.exit(f"No pude guardar {destino}: está abierto. Ciérralo y vuelve a correr.")
+        print(f"Excel: {destino} (Indices y Productos: {n} celdas con datos publicados)")
+
+
+def _leer_tabla(nuevo):
+    import openpyxl
+    wb = openpyxl.load_workbook(nuevo, read_only=True)
+    tablas = {}
+    for ws in wb.worksheets:
+        filas = list(ws.iter_rows(values_only=True))
+        meses = [_texto(v) for v in filas[0][1:]]
+        tablas[ws.title] = (meses, {_texto(f[0]): f[1:] for f in filas[1:] if f[0] is not None})
+    wb.close()
+    return tablas
+
+
+def _celdas_con_excel(nuevo, destino):
+    import xlwings as xw
+    tablas = _leer_tabla(nuevo)
+    abierto = next((b for a in xw.apps for b in a.books if b.fullname.lower() == str(destino).lower()), None)
+    app = None if abierto else xw.App(visible=False, add_book=False)
+    total = 0
+    try:
+        if app:
+            app.display_alerts = False
+        dst = abierto or app.books.open(str(destino))
+        if dst.api.ReadOnly:
+            raise PermissionError(f"{destino} está abierto por otra persona o es de solo lectura; ciérralo y vuelve "
+                                  "a correr.")
+        nombres = [h.name for h in dst.sheets]
+        for hoja, (meses, datos) in tablas.items():
+            if hoja not in nombres:
+                print(f"  Aviso: Base_IPC.xlsx no tiene la hoja {hoja}; se omite.")
+                continue
+            ws = dst.sheets[hoja]
+            ultima_col, ultima_fila = ws.used_range.last_cell.column, ws.used_range.last_cell.row
+            cab = {_texto(v): j for j, v in enumerate(ws.range((1, 1), (1, ultima_col)).value, start=1)}
+            cod = {_texto(v): i for i, v in enumerate(ws.range((1, 1), (ultima_fila, 1)).value, start=1) if i > 1}
+            for k, mes in enumerate(meses):
+                j = cab.get(mes)
+                if j is None or j < 2:
+                    continue
+                for c, vals in datos.items():
+                    i = cod.get(c)
+                    if i is not None and vals[k] is not None:
+                        celda = ws.range((i, j))
+                        celda.value = vals[k]
+                        celda.color = None
+                        total += 1
+                ws.range((1, j - 1)).api.Copy()                      # encabezado con formato de mes efectivo
+                ws.range((1, j)).api.PasteSpecial(-4122)
+                ws.range((1, j)).value = mes
+        if dst.app.api.CutCopyMode:
+            dst.app.api.CutCopyMode = False
+        dst.save()
+        if not abierto:
+            dst.close()
+    finally:
+        if app:
+            app.quit()
+    return total
+
+
+def _celdas_con_openpyxl(nuevo, destino):
+    from copy import copy
+
+    import openpyxl
+    from openpyxl.styles import PatternFill
+    tablas = _leer_tabla(nuevo)
+    dst = openpyxl.load_workbook(destino, keep_vba=destino.suffix.lower() == ".xlsm")
+    total = 0
+    for hoja, (meses, datos) in tablas.items():
+        if hoja not in dst.sheetnames:
+            print(f"  Aviso: Base_IPC.xlsx no tiene la hoja {hoja}; se omite.")
+            continue
+        ws = dst[hoja]
+        cab = {_texto(c.value): c.column for c in ws[1]}
+        cod = {_texto(ws.cell(i, 1).value): i for i in range(2, ws.max_row + 1)}
+        for k, mes in enumerate(meses):
+            j = cab.get(mes)
+            if j is None or j < 2:
+                continue
+            for c, vals in datos.items():
+                i = cod.get(c)
+                if i is not None and vals[k] is not None:
+                    ws.cell(i, j).value = vals[k]
+                    ws.cell(i, j).fill = PatternFill()
+                    total += 1
+            ws.cell(1, j).fill = copy(ws.cell(1, j - 1).fill)
+    dst.calculation.fullCalcOnLoad = True
+    dst.save(destino)
+    return total
