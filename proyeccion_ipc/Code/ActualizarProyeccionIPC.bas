@@ -35,13 +35,43 @@ Private Const MANIFIESTO As String = "Inputs\descargas_macro.csv"
 Private Const LOG_PYTHON As String = "Outputs\temporal\log_macro.txt"
 Private Const LIBRO_DESTINO As String = "Outputs\IPC_Chile_Proyecciones.xlsx"
 
+' Modo silencioso: cuando la macro la corre Python (proyeccion_ipc.py --via-excel), sin ventanas ni preguntas
+Private mSilencioso As Boolean, mMensajes As String, mCarpeta As String, mPython As String
+
+Public Function EjecutarDesdePython(ByVal carpeta As String, ByVal python As String) As String
+    mSilencioso = True
+    mMensajes = ""
+    mCarpeta = carpeta
+    mPython = python
+    On Error GoTo Fallo
+    ActualizarProyeccionIPC
+    EjecutarDesdePython = mMensajes
+    GoTo Fin
+Fallo:
+    EjecutarDesdePython = mMensajes & "ERROR en la macro: " & Err.Description
+Fin:
+    mSilencioso = False
+    mCarpeta = ""
+    mPython = ""
+End Function
+
+Private Function Aviso(ByVal texto As String, Optional ByVal estilo As Long = 0, _
+                       Optional ByVal titulo As String = "") As Long
+    If mSilencioso Then
+        mMensajes = mMensajes & texto & vbCrLf
+        Aviso = vbOK
+    Else
+        Aviso = MsgBox(texto, estilo, "Actualizar Proyección IPC")
+    End If
+End Function
+
 Public Sub ActualizarProyeccionIPC()
     Dim carpeta As String, resumen As String, codigo As Long
 
     carpeta = CarpetaProyecto()
     If carpeta = "" Then Exit Sub
 
-    If MsgBox("Se descargarán los datos del INE, la BDE y los supermercados, se correrá el modelo y se " & _
+    If Not mSilencioso Then If Aviso("Se descargarán los datos del INE, la BDE y los supermercados, se correrá el modelo y se " & _
               "actualizará " & LIBRO_DESTINO & " (con respaldo previo)." & vbCrLf & vbCrLf & "Carpeta del proyecto:" & _
               vbCrLf & carpeta & vbCrLf & vbCrLf & "¿Continuar?", vbQuestion + vbOKCancel, _
               "Actualizar Proyección IPC") <> vbOK Then Exit Sub
@@ -49,7 +79,7 @@ Public Sub ActualizarProyeccionIPC()
     ' 1. Descargas
     resumen = DescargarTodo(carpeta)
     If Left(resumen, 6) = "ERROR:" Then
-        MsgBox Mid(resumen, 7), vbCritical, "Actualizar Proyección IPC"
+        Aviso Mid(resumen, 7), vbCritical, "Actualizar Proyección IPC"
         Exit Sub
     End If
 
@@ -58,7 +88,7 @@ Public Sub ActualizarProyeccionIPC()
     codigo = CorrerPython(carpeta)
     Application.StatusBar = False
     If codigo <> 0 Then
-        MsgBox "Python terminó con error (código " & codigo & ")." & vbCrLf & vbCrLf & _
+        Aviso "Python terminó con error (código " & codigo & ")." & vbCrLf & vbCrLf & _
                UltimasLineas(carpeta & "\" & LOG_PYTHON, 15) & vbCrLf & vbCrLf & _
                "Log completo: " & carpeta & "\" & LOG_PYTHON & vbCrLf & vbCrLf & resumen, _
                vbCritical, "Actualizar Proyección IPC"
@@ -72,9 +102,13 @@ Public Sub ActualizarProyeccionIPC()
     RespaldarLibro carpeta, destino
     PegarResultados carpeta & "\" & LIBRO_NUEVO, destino
     destino.Save
-    destino.Activate
+    If mSilencioso And Not destino Is ThisWorkbook Then
+        destino.Close SaveChanges:=False                  ' ya se guardó; Excel corre oculto
+    Else
+        destino.Activate
+    End If
 
-    MsgBox "Proyección IPC actualizada." & vbCrLf & vbCrLf & resumen & vbCrLf & vbCrLf & _
+    Aviso "Proyección IPC actualizada." & vbCrLf & vbCrLf & resumen & vbCrLf & vbCrLf & _
            UltimasLineas(carpeta & "\" & LOG_PYTHON, 6), vbInformation, "Actualizar Proyección IPC"
 End Sub
 
@@ -184,7 +218,7 @@ End Function
 ' ------------------------------------------------------------------------------------------------------
 Private Function CorrerPython(ByVal carpeta As String) As Long
     Dim exe As String, cmd As String, logf As String
-    exe = BuscarPython()
+    exe = IIf(mPython <> "", mPython, BuscarPython())
     logf = carpeta & "\" & LOG_PYTHON
     CrearCarpeta Left(logf, InStrRev(logf, "\") - 1)
     ' -X utf8: la consola de Windows no tiene los caracteres de los mensajes del script
@@ -237,14 +271,14 @@ Private Function AbrirDestino(ByVal carpeta As String) As Workbook
     On Error GoTo Fallo
     Set AbrirDestino = Workbooks.Open(ruta, UpdateLinks:=0)
     If AbrirDestino.ReadOnly Then
-        MsgBox ruta & " está abierto por otra persona o es de solo lectura; no se actualizó." & vbCrLf & _
+        Aviso ruta & " está abierto por otra persona o es de solo lectura; no se actualizó." & vbCrLf & _
                "Los resultados quedaron en " & carpeta & "\" & LIBRO_NUEVO, vbExclamation, "Actualizar Proyección IPC"
         AbrirDestino.Close SaveChanges:=False
         Set AbrirDestino = Nothing
     End If
     Exit Function
 Fallo:
-    MsgBox "No pude abrir " & ruta & ": " & Err.Description, vbCritical, "Actualizar Proyección IPC"
+    Aviso "No pude abrir " & ruta & ": " & Err.Description, vbCritical, "Actualizar Proyección IPC"
     Set AbrirDestino = Nothing
 End Function
 
@@ -308,6 +342,10 @@ End Sub
 ' ------------------------------------------------------------------------------------------------------
 Private Function CarpetaProyecto() As String
     Dim c As Variant, p As String
+    If mCarpeta <> "" Then
+        CarpetaProyecto = mCarpeta
+        Exit Function
+    End If
     For Each c In Array(Environ("PROYECCION_IPC_DIR"), ThisWorkbook.Path, Padre(ThisWorkbook.Path), _
                         Padre(Padre(ThisWorkbook.Path)), NombreGuardado())
         p = CStr(c)

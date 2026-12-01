@@ -27,6 +27,8 @@ Uso (no hay que editar nada; en Spyder basta F5):
     python proyeccion_ipc.py --sin-descarga  # usa lo ya descargado en Inputs\INE y Inputs\BDE
     python proyeccion_ipc.py --sin-reporte   # sin el HTML (no requiere pandoc)
     python proyeccion_ipc.py --solo-scraping # solo la foto diaria de precios de supermercados (correr todos los días)
+    python proyeccion_ipc.py --via-excel     # cortafuego: Excel oculto descarga y corre todo (automático si
+                                             # Python no tiene internet y existe Actualizar_Proyeccion_IPC.xlsm)
     python proyeccion_ipc.py --desde-macro   # sin red: lo llama la macro de Excel ActualizarProyeccionIPC
 
 Si el cortafuego no deja que Python descargue: usar la macro Code\ActualizarProyeccionIPC.bas desde un libro
@@ -2806,12 +2808,71 @@ En Windows: `setx BDE_TOKEN "tu_token"`.
     return destino
 
 
+# ----------------------------------------------------------------------------------------------------
+# Correr todo a través de Excel (cortafuego): Python abre el lanzador .xlsm oculto y corre su macro
+# ----------------------------------------------------------------------------------------------------
+LANZADOR = PROYECTO / "Actualizar_Proyeccion_IPC.xlsm"
+
+
+def _hay_internet():
+    """¿Python puede descargar del INE? (si el cortafuego lo bloquea, se usa Excel)."""
+    try:
+        req = urllib.request.Request(INE_URLS["ipc_base2023.xlsx"], headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return r.read(2) == b"PK"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _lanzador():
+    if LANZADOR.exists():
+        return LANZADOR
+    otros = sorted(PROYECTO.glob("*.xlsm"))
+    return otros[0] if otros else None
+
+
+def correr_via_excel():
+    """Abre el lanzador .xlsm en un Excel oculto y corre la macro EjecutarDesdePython: Excel descarga (INE, BDE y
+    supermercados), llama a este script con --desde-macro y pega los resultados en Outputs\\IPC_Chile_Proyecciones.xlsx.
+    Requiere Windows, Excel y pywin32 (viene con Anaconda)."""
+    lanz = _lanzador()
+    if lanz is None:
+        sys.exit(f"No encuentro el lanzador {LANZADOR.name} en {PROYECTO}: crea un libro en blanco, importa "
+                 "Code\\ActualizarProyeccionIPC.bas (Alt+F11 > Archivo > Importar) y guárdalo ahí como .xlsm.")
+    try:
+        import win32com.client
+    except ImportError:
+        sys.exit("Falta pywin32 para manejar Excel desde Python (viene con Anaconda): pip install pywin32")
+    log(f"Excel (oculto) con {lanz.name}: descargas, modelo y pegado en el libro; tarda unos minutos…")
+    xl = win32com.client.DispatchEx("Excel.Application")
+    xl.Visible = False
+    xl.DisplayAlerts = False
+    wb, res = None, ""
+    try:
+        wb = xl.Workbooks.Open(str(lanz), 0, True)          # sin actualizar vínculos, solo lectura
+        res = xl.Run(f"'{lanz.name}'!EjecutarDesdePython", str(PROYECTO), sys.executable) or ""
+    finally:
+        if wb is not None:
+            wb.Close(False)
+        xl.Quit()
+    for linea in str(res).replace("\r", "").split("\n"):
+        if linea.strip():
+            log(f"  {linea}")
+    log_py = OUTPUTS / "temporal" / "log_macro.txt"
+    if log_py.exists():
+        log(f"Detalle de la corrida en {log_py}")
+    if "Proyección IPC actualizada" not in str(res):
+        sys.exit("La actualización a través de Excel no terminó bien (ver mensajes arriba).")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--sin-descarga", action="store_true", help="usa los datos ya descargados")
     ap.add_argument("--sin-reporte", action="store_true", help="no genera el HTML")
     ap.add_argument("--solo-scraping", action="store_true",
                     help="solo toma la foto diaria de precios de supermercados (para correr todos los días)")
+    ap.add_argument("--via-excel", action="store_true",
+                    help="cortafuego: Excel (oculto) descarga los datos y corre todo; ver Actualizar_Proyeccion_IPC.xlsm")
     ap.add_argument("--desde-macro", action="store_true",
                     help="sin red: usa lo que descargó la macro de Excel y deja el libro de resultados en "
                          "Outputs\\temporal para que la macro lo pegue")
@@ -2821,6 +2882,11 @@ def main():
     if args.solo_scraping:
         scraping_supermercados()
         return
+    if not (args.desde_macro or args.sin_descarga):
+        if args.via_excel or (sys.platform == "win32" and _lanzador() and not _hay_internet()):
+            if not args.via_excel:
+                log("Python no tiene acceso a internet (cortafuego): se descarga a través de Excel.")
+            return correr_via_excel()
     if args.desde_macro:
         if (D_BDE / "json").exists():
             descargar_bde(desde_json=True)

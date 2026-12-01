@@ -55,7 +55,11 @@ sin red:
    - abre `Outputs/IPC_Chile_Proyecciones.xlsx`, guarda un respaldo en `Outputs/respaldo/` y **pega** cada hoja del script
      (fórmulas, valores y formatos desde A1; se vacían las filas que sobran). Las hojas propias y las columnas a la
      derecha de lo que escribe el script no se tocan. Luego guarda ese mismo libro (no lo reemplaza) y lo deja abierto.
-3. Variables opcionales: `PYTHON_IPC` (ruta de `python.exe` si no está en las ubicaciones habituales de Anaconda) y
+3. **Sin abrir Excel (desde VS Code o Spyder):** con el lanzador guardado como `proyeccion_ipc/Actualizar_Proyeccion_IPC.xlsm`,
+   basta correr `python Code/proyeccion_ipc.py`. Si Python no tiene internet, el script abre Excel oculto, corre la
+   macro (que descarga, vuelve a llamar al script con `--desde-macro` y pega en el `.xlsx`) y cierra Excel. Para
+   forzarlo: `--via-excel`. Requiere `pywin32` (viene con Anaconda). Tener cerrado `IPC_Chile_Proyecciones.xlsx`.
+4. Variables opcionales: `PYTHON_IPC` (ruta de `python.exe` si no está en las ubicaciones habituales de Anaconda) y
    `PROYECCION_IPC_DIR` (carpeta del proyecto, si Excel no la encuentra; si no, la pide una vez y la recuerda).
 
 Para el nowcast de alimentos conviene correr la macro (o solo abrirla y descargar) varias veces en el mes: cada día
