@@ -20,7 +20,9 @@ Carpetas (relativas a este script, sirven en cualquier computador):
     <proyeccion_ipc>\Inputs\INE\ Excel descargados del INE (se reemplazan en cada corrida)
     <proyeccion_ipc>\Inputs\BDE\ series descargadas de la BDE (se reemplazan en cada corrida)
     <proyeccion_ipc>\Inputs\Supermercados\ fotos diarias de precios de Jumbo, Santa Isabel y Tottus (se acumulan)
-    <proyeccion_ipc>\Outputs\    IPC_Chile_Proyecciones.xlsx, Proyeccion_IPC_Chile_modelos.html y tablas\
+    <proyeccion_ipc>\Outputs\    Proyeccion_IPC_Chile_modelos.html y tablas\ (el Excel va a Base_IPC.xlsx)
+    <minuta_ipc>\Outputs\Base_IPC.xlsx  libro de trabajo compartido con la Minuta IPC: este script pega sus hojas
+                                 (proyecciones, nowcast, índices) sin tocar las demás
 
 Uso (no hay que editar nada; en Spyder basta F5):
     python proyeccion_ipc.py                 # descarga BDE e INE, modela y genera las salidas
@@ -28,14 +30,14 @@ Uso (no hay que editar nada; en Spyder basta F5):
     python proyeccion_ipc.py --sin-reporte   # sin el HTML (no requiere pandoc)
     python proyeccion_ipc.py --solo-scraping # solo la foto diaria de precios de supermercados (correr todos los días)
     python proyeccion_ipc.py --via-excel     # cortafuego: Excel oculto descarga y corre todo (automático si
-                                             # Python no tiene internet y existe Actualizar_Proyeccion_IPC.xlsm)
+                                             # Python no tiene internet y existe Lanzador_IPC.xlsm)
     python proyeccion_ipc.py --desde-macro   # sin red: lo llama la macro de Excel ActualizarProyeccionIPC
 
-Si el cortafuego no deja que Python descargue: usar la macro Code\ActualizarProyeccionIPC.bas desde un libro
-lanzador .xlsm (p. ej. proyeccion_ipc\Actualizar_Proyeccion_IPC.xlsm). Excel descarga lo listado en Inputs\descargas_macro.csv (INE, BDE y
-supermercados), corre este script con --desde-macro y pega Outputs\temporal\IPC_Chile_Proyecciones_nuevo.xlsx en
-Outputs\IPC_Chile_Proyecciones.xlsx, conservando las hojas y columnas propias (con respaldo en Outputs\respaldo).
-El libro de Outputs nunca se reemplaza: se pegan las hojas del script en el libro existente (.xlsm si existe).
+Si el cortafuego no deja que Python descargue: con Lanzador_IPC.xlsm (macro minuta_ipc\Code\LanzadorIPC.bas, común
+con la minuta) Excel descarga lo listado en Inputs\descargas_macro.csv (INE, BDE y supermercados), corre este script
+con --desde-macro y pega Outputs\temporal\IPC_Chile_Proyecciones_nuevo.xlsx en Base_IPC.xlsx, conservando las hojas
+y columnas propias (con respaldo en la carpeta respaldo junto al libro).
+Base_IPC.xlsx nunca se reemplaza: se pegan las hojas del script en el libro existente.
 
 Credenciales del BCCh (una vez por computador; nunca se escriben en este archivo). API Key Token:
   macOS (consola de Spyder; queda en el Llavero):
@@ -1953,42 +1955,66 @@ def construir_excel(R, destino=None):
     return destino
 
 
-LIBRO = OUTPUTS / "IPC_Chile_Proyecciones.xlsx"                      # libro de trabajo (no se sobrescribe)
-if LIBRO.with_suffix(".xlsm").exists():                               # versión con la macro ActualizarProyeccionIPC
-    LIBRO = LIBRO.with_suffix(".xlsm")
+# Libro de trabajo compartido con la Minuta IPC: minuta_ipc\Outputs\Base_IPC.xlsx (si la carpeta minuta_ipc está junto
+# a esta; si no, Outputs\Base_IPC.xlsx). Nunca se reemplaza: se pegan solo las hojas de este script.
+_MINUTA = PROYECTO.parent / "minuta_ipc"
+BASE_IPC = (_MINUTA if _MINUTA.is_dir() else PROYECTO) / "Outputs" / "Base_IPC.xlsx"
+LIBRO_ANTERIOR = OUTPUTS / "IPC_Chile_Proyecciones.xlsx"                 # nombre antiguo del libro de trabajo
 LIBRO_NUEVO = OUTPUTS / "temporal" / "IPC_Chile_Proyecciones_nuevo.xlsx"  # resultados de la corrida, para pegar
 
 
-def actualizar_libro(nuevo=LIBRO_NUEVO, destino=LIBRO):
-    """Pega las hojas de la corrida en el libro existente, como las minutas: solo se escriben las hojas que genera
-    el script (fórmulas, valores y formatos desde A1, y se vacían las filas que sobran en esas columnas). Las demás
-    hojas, columnas, gráficos y fórmulas del libro se conservan. Si el libro no existe, se copia el nuevo."""
+def _migrar_libro_anterior():
+    """La primera vez, si Base_IPC.xlsx no existe pero sí el libro antiguo (con hojas propias), se parte de él."""
+    if not BASE_IPC.exists() and LIBRO_ANTERIOR.exists():
+        BASE_IPC.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(LIBRO_ANTERIOR, BASE_IPC)
+        log(f"Excel: {BASE_IPC} creado a partir de {LIBRO_ANTERIOR.name} (se conservan sus hojas)")
+
+
+def actualizar_libro(nuevo=LIBRO_NUEVO, destino=BASE_IPC):
+    """Pega las hojas de la corrida en Base_IPC.xlsx, como las minutas: solo se escriben las hojas que genera el
+    script (fórmulas, valores y formatos desde A1, y se vacían las filas que sobran en esas columnas). Las demás
+    hojas (p. ej. las de la minuta), columnas, gráficos y fórmulas del libro se conservan. Con Excel (xlwings) si
+    está disponible; si no, con openpyxl y respaldo previo. Si el libro no existe, se copia el nuevo."""
+    destino.parent.mkdir(parents=True, exist_ok=True)
     if not destino.exists():
         shutil.copy2(nuevo, destino)
         log(f"Excel: {destino} (nuevo)")
         return destino
+    respaldo = destino.parent / "respaldo" / f"{destino.stem}_{pd.Timestamp.today():%Y%m%d_%H%M}{destino.suffix}"
+    respaldo.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(destino, respaldo)
     try:
         _pegar_con_excel(nuevo, destino)
-        log(f"Excel: {destino} (actualizado con Excel)")
-    except Exception as e:  # noqa: BLE001 - sin xlwings / Excel: openpyxl con respaldo
-        respaldo = OUTPUTS / "respaldo" / f"{destino.stem}_{pd.Timestamp.today():%Y%m%d_%H%M}{destino.suffix}"
-        respaldo.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(destino, respaldo)
+        log(f"Excel: {destino} (actualizado con Excel; respaldo en {respaldo.parent})")
+    except PermissionError as e:
+        sys.exit(str(e))
+    except Exception as e:  # noqa: BLE001 - sin xlwings / Excel: openpyxl
         if not isinstance(e, ImportError):
-            log(f"  ⚠️ No pude usar Excel ({str(e)[:80]}); actualizo con openpyxl, que puede simplificar gráficos "
-                f"de otras hojas. Respaldo: {respaldo}")
-        _pegar_con_openpyxl(nuevo, destino)
+            log(f"  ⚠️ No pude usar Excel ({str(e)[:80]}); actualizo con openpyxl, que puede perder gráficos o "
+                f"imágenes de otras hojas. Respaldo: {respaldo}")
+        try:
+            _pegar_con_openpyxl(nuevo, destino)
+        except PermissionError:
+            sys.exit(f"No pude guardar {destino}: está abierto. Ciérralo y vuelve a correr.")
         log(f"Excel: {destino} (actualizado; respaldo en {respaldo})")
     return destino
 
 
 def _pegar_con_excel(nuevo, destino):
     import xlwings as xw
-    app = xw.App(visible=False, add_book=False)
-    app.display_alerts = False
+    abierto = next((b for a in xw.apps for b in a.books if b.fullname.lower() == str(destino).lower()), None)
+    app = None if abierto else xw.App(visible=False, add_book=False)
     try:
-        src = app.books.open(str(nuevo), read_only=True)
-        dst = app.books.open(str(destino))
+        if app:
+            app.display_alerts = False
+        excel = abierto.app if abierto else app
+        src = excel.books.open(str(nuevo), read_only=True)
+        dst = abierto or excel.books.open(str(destino))
+        if dst.api.ReadOnly:
+            src.close()
+            raise PermissionError(f"{destino} está abierto por otra persona o es de solo lectura; ciérralo y vuelve "
+                                  "a correr.")
         nombres = [h.name for h in dst.sheets]
         for hs in src.sheets:
             hd = dst.sheets[hs.name] if hs.name in nombres else dst.sheets.add(hs.name, after=dst.sheets[-1])
@@ -2000,13 +2026,16 @@ def _pegar_con_excel(nuevo, destino):
             rango = hs.range((1, 1), (filas, cols))
             hd.range((1, 1), (filas, cols)).formula = rango.formula
             rango.api.Copy()
-            hd.range((1, 1)).api.PasteSpecial(-4122)          # xlPasteFormats
-        app.api.CutCopyMode = False
-        dst.save()
-        dst.close()
+            hd.range((1, 1)).api.PasteSpecial(-4122)            # xlPasteFormats
+            hd.range((1, 1)).api.PasteSpecial(8)                # xlPasteColumnWidths
+        excel.api.CutCopyMode = False
         src.close()
+        dst.save()
+        if not abierto:
+            dst.close()
     finally:
-        app.quit()
+        if app:
+            app.quit()
 
 
 def _pegar_con_openpyxl(nuevo, destino):
@@ -2427,7 +2456,7 @@ def construir_reporte(R, destino=None):
 | IPC dic-27 | Modelo A **{_f(g('A', 'IPC', 'dic-27 (12m)'))}%**, Modelo B {_f(g('B', 'IPC', 'dic-27 (12m)'))}%, combinación {_f(g('AB', 'IPC', 'dic-27 (12m)'))}%. EEE ({mes_txt(eee27_m)}): {_f(eee27)}%. Swap a 1 año: {_f(swap1, 2)}%. |
 | IPC sin volátiles | Dic-26: A {_f(g('A', 'IPC sin volátiles', 'dic-26 (12m)'))}% / B {_f(g('B', 'IPC sin volátiles', 'dic-26 (12m)'))}%. Dic-27: A {_f(g('A', 'IPC sin volátiles', 'dic-27 (12m)'))}% / B {_f(g('B', 'IPC sin volátiles', 'dic-27 (12m)'))}%. |
 | Nowcast | Con la información de septiembre, el nowcast de ENAP acertó la gasolina de octubre (4,4% vs 4,5% del INE). El IPC de octubre fue {_f(oct_ef, 2)}%; el Modelo B había proyectado {_f(R['oct_modelo_B'], 2)}% y el A {_f(R['oct_modelo_A'], 2)}%. Para nov-26 a mar-27, el nowcast incorpora los informes de ENAP hasta el 26-nov y el techo legal a los combustibles (Ley 21.857: bencinas al precio del 5-nov y diésel $100 más barato, hasta el 7-abr-2027). En alimentos, el arrastre de los precios de supermercados de noviembre. |
-| Herramientas | `proyeccion_ipc.py`: un solo script que descarga, modela, evalúa y genera el Excel y este reporte (~30 s). `IPC_Chile_Proyecciones.xlsx`: libro con fórmulas donde se editan los supuestos por subclase y por informe de ENAP, y todo se recalcula. |
+| Herramientas | `proyeccion_ipc.py`: un solo script que descarga, modela, evalúa y genera el Excel y este reporte (~30 s). `Base_IPC.xlsx`: libro con fórmulas donde se editan los supuestos por subclase y por informe de ENAP, y todo se recalcula. |
 
 ------------------------------------------------------------------------
 
@@ -2707,7 +2736,7 @@ modelos. El Gobierno advirtió que podrían volver a subir, aunque descartó un 
 
 ## 3. Propuesta: Excel autocontenido
 
-`proyeccion_ipc/Outputs/IPC_Chile_Proyecciones.xlsx`. Contiene todos los datos y las fórmulas, de modo que no depende de
+`minuta_ipc/Outputs/Base_IPC.xlsx` (compartido con la Minuta IPC). Contiene todos los datos y las fórmulas, de modo que no depende de
 archivos externos ni de macros. Al editar un supuesto se recalculan los índices, los agregados, las incidencias, la difusión
 y el resumen.
 
@@ -2746,7 +2775,7 @@ Proy_mm (por ejemplo, un alza de tarifas eléctricas en enero) o las filas de es
 | `Code/` | `proyeccion_ipc.py` |
 | `Inputs/` | Insumos fijos: `IPC_2023_Automatizado_v2.xlsx`, `matriz_productos.csv`, `difusion_historica.csv` y `Apuntes_IPC_Chile.html` (plantilla del reporte). |
 | `Inputs/INE/`, `Inputs/BDE/` | Descargas del INE y de la BDE; se reemplazan en cada corrida. |
-| `Outputs/` | `IPC_Chile_Proyecciones.xlsx`, este HTML y `tablas/` (CSV de proyecciones, evaluación, incidencias y nowcast). |
+| `Outputs/` | Este HTML y `tablas/` (CSV de proyecciones, evaluación, incidencias y nowcast). |
 
 | Sección del script | Qué hace |
 |:---|:---|
@@ -2811,7 +2840,7 @@ En Windows: `setx BDE_TOKEN "tu_token"`.
 # ----------------------------------------------------------------------------------------------------
 # Correr todo a través de Excel (cortafuego): Python abre el lanzador .xlsm oculto y corre su macro
 # ----------------------------------------------------------------------------------------------------
-LANZADOR = PROYECTO / "Actualizar_Proyeccion_IPC.xlsm"
+NOMBRE_LANZADOR = "Lanzador_IPC.xlsm"      # libro con la macro minuta_ipc\Code\LanzadorIPC.bas (común con la minuta)
 
 
 def _hay_internet():
@@ -2825,32 +2854,35 @@ def _hay_internet():
 
 
 def _lanzador():
-    if LANZADOR.exists():
-        return LANZADOR
-    otros = sorted(PROYECTO.glob("*.xlsm"))
-    return otros[0] if otros else None
+    """Lanzador_IPC.xlsm en esta carpeta, en su carpeta madre o en minuta_ipc."""
+    for c in (PROYECTO, PROYECTO.parent, _MINUTA, PROYECTO.parent / "proyeccion_ipc"):
+        if (c / NOMBRE_LANZADOR).exists():
+            return c / NOMBRE_LANZADOR
+    return None
 
 
-def correr_via_excel():
-    """Abre el lanzador .xlsm en un Excel oculto y corre la macro EjecutarDesdePython: Excel descarga (INE, BDE y
-    supermercados), llama a este script con --desde-macro y pega los resultados en Outputs\\IPC_Chile_Proyecciones.xlsx.
+def correr_via_excel(argumentos=()):
+    """Abre Lanzador_IPC.xlsm en un Excel oculto y corre su función EjecutarDesdePython: Excel descarga (INE, BDE y
+    supermercados), llama a este script con --desde-macro y pega los resultados en Base_IPC.xlsx.
     Requiere Windows, Excel y pywin32 (viene con Anaconda)."""
     lanz = _lanzador()
     if lanz is None:
-        sys.exit(f"No encuentro el lanzador {LANZADOR.name} en {PROYECTO}: crea un libro en blanco, importa "
-                 "Code\\ActualizarProyeccionIPC.bas (Alt+F11 > Archivo > Importar) y guárdalo ahí como .xlsm.")
+        sys.exit(f"No encuentro {NOMBRE_LANZADOR} (ni en {PROYECTO} ni en {PROYECTO.parent}): crea un libro en "
+                 "blanco, importa minuta_ipc\\Code\\LanzadorIPC.bas (Alt+F11 > Archivo > Importar) y guárdalo como "
+                 f"{NOMBRE_LANZADOR} en la carpeta que contiene minuta_ipc y proyeccion_ipc.")
     try:
         import win32com.client
     except ImportError:
         sys.exit("Falta pywin32 para manejar Excel desde Python (viene con Anaconda): pip install pywin32")
-    log(f"Excel (oculto) con {lanz.name}: descargas, modelo y pegado en el libro; tarda unos minutos…")
+    log(f"Excel (oculto) con {lanz.name}: descargas, modelo y pegado en Base_IPC.xlsx; tarda unos minutos…")
     xl = win32com.client.DispatchEx("Excel.Application")
     xl.Visible = False
     xl.DisplayAlerts = False
     wb, res = None, ""
     try:
         wb = xl.Workbooks.Open(str(lanz), 0, True)          # sin actualizar vínculos, solo lectura
-        res = xl.Run(f"'{lanz.name}'!EjecutarDesdePython", str(PROYECTO), sys.executable) or ""
+        res = xl.Run(f"'{lanz.name}'!EjecutarDesdePython", str(PROYECTO), sys.executable, Path(__file__).name,
+                     " ".join(argumentos)) or ""
     finally:
         if wb is not None:
             wb.Close(False)
@@ -2858,10 +2890,8 @@ def correr_via_excel():
     for linea in str(res).replace("\r", "").split("\n"):
         if linea.strip():
             log(f"  {linea}")
-    log_py = OUTPUTS / "temporal" / "log_macro.txt"
-    if log_py.exists():
-        log(f"Detalle de la corrida en {log_py}")
-    if "Proyección IPC actualizada" not in str(res):
+    log(f"Detalle de la corrida en {OUTPUTS / 'temporal' / 'log_macro.txt'}")
+    if "Actualización terminada" not in str(res):
         sys.exit("La actualización a través de Excel no terminó bien (ver mensajes arriba).")
 
 
@@ -2872,7 +2902,7 @@ def main():
     ap.add_argument("--solo-scraping", action="store_true",
                     help="solo toma la foto diaria de precios de supermercados (para correr todos los días)")
     ap.add_argument("--via-excel", action="store_true",
-                    help="cortafuego: Excel (oculto) descarga los datos y corre todo; ver Actualizar_Proyeccion_IPC.xlsm")
+                    help="cortafuego: Excel (oculto) descarga los datos y corre todo; ver Lanzador_IPC.xlsm")
     ap.add_argument("--desde-macro", action="store_true",
                     help="sin red: usa lo que descargó la macro de Excel y deja el libro de resultados en "
                          "Outputs\\temporal para que la macro lo pegue")
@@ -2886,7 +2916,7 @@ def main():
         if args.via_excel or (sys.platform == "win32" and _lanzador() and not _hay_internet()):
             if not args.via_excel:
                 log("Python no tiene acceso a internet (cortafuego): se descarga a través de Excel.")
-            return correr_via_excel()
+            return correr_via_excel(["--sin-reporte"] if args.sin_reporte else [])
     if args.desde_macro:
         if (D_BDE / "json").exists():
             descargar_bde(desde_json=True)
@@ -2904,7 +2934,12 @@ def main():
     R = resultados(base, A, B)
     guardar_csv(R)
     construir_excel(R)
-    if not args.desde_macro:
+    _migrar_libro_anterior()
+    if args.desde_macro:                       # la macro de Excel pega en Base_IPC.xlsx
+        (OUTPUTS / "temporal" / "pegar.txt").write_text(f"{LIBRO_NUEVO.resolve()};{BASE_IPC.resolve()}",
+                                                         encoding="utf-8")
+        log(f"Resultados en {LIBRO_NUEVO}; la macro los pega en {BASE_IPC}")
+    else:
         actualizar_libro()
     if not args.sin_reporte:
         try:

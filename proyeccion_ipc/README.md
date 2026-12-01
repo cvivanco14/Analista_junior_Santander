@@ -11,7 +11,7 @@ muestra y genera un Excel autocontenido con fórmulas y un reporte HTML (formato
 | `Inputs/INE/` | Excel del INE (`ipc_base2023.xlsx`, `ipc_referencial_2023.xlsx`, `analiticos_base2023.xlsx`); se reemplazan en cada corrida. |
 | `Inputs/BDE/` | Series de la BDE (`bde_mensual.csv`, `bde_diario.csv`, `catalogo_bde.csv`); se reemplazan en cada corrida. |
 | `Inputs/Supermercados/` | Fotos diarias de precios online (Jumbo, Santa Isabel, Tottus) de 34 productos de alimentos del IPC; se acumulan y se versionan en git. |
-| `Outputs/` | `IPC_Chile_Proyecciones.xlsx`, `Proyeccion_IPC_Chile_modelos.html` y `tablas/` (CSV). |
+| `Outputs/` | `Proyeccion_IPC_Chile_modelos.html` y `tablas/` (CSV). El Excel se pega en `minuta_ipc/Outputs/Base_IPC.xlsx`, compartido con la Minuta IPC. |
 
 ```bash
 cd proyeccion_ipc/Code
@@ -36,36 +36,31 @@ Igual que en la minuta IMCE: una vez por computador y nunca dentro del script. A
 También acepta la variable `BCCH_API_token`, o usuario y clave de la API en `BCCH_USER` y `BCCH_PASS`. Si el BCCh
 rechaza la credencial, el script dice de dónde la tomó y cómo corregirla, sin mostrarla.
 
-## Si el cortafuego no deja correr las descargas: macro de Excel
+## Si el cortafuego no deja correr las descargas: Lanzador_IPC.xlsm
 
-Excel sí puede descargar (igual que la macro `DescargarIPC_INE`), así que la macro hace las descargas y Python corre
-sin red:
+Excel sí puede descargar, así que un libro lanzador hace las descargas y Python corre sin red. El lanzador es el
+mismo de la Minuta IPC (macro `minuta_ipc/Code/LanzadorIPC.bas`, con `ActualizarMinutaIPC` y
+`ActualizarProyeccionIPC`).
 
-1. **Una vez:** crear un libro lanzador aparte (tu libro de resultados sigue siendo `.xlsx`): libro en blanco →
-   Alt+F11 → *Archivo* → *Importar archivo…* → `Code/ActualizarProyeccionIPC.bas` → guardarlo como *Libro de Excel
-   habilitado para macros* en la carpeta `proyeccion_ipc` (p. ej. `Actualizar_Proyeccion_IPC.xlsm`). Opcional: un
-   botón (*Insertar → Formas*, clic derecho → *Asignar macro…* → `ActualizarProyeccionIPC`).
-2. **Cada mes** (desde el día de publicación del IPC, el 8): abrir el lanzador y correr `ActualizarProyeccionIPC`.
-   La macro:
-   - descarga lo listado en `Inputs/descargas_macro.csv`: los 3 Excel del IPC del INE (a `Inputs/INE`), las series
-     de la BDE como JSON (a `Inputs/BDE/json`, solo si existen las variables `BCCH_USER` y `BCCH_PASS`; si no, se
-     usan las series anteriores) y las búsquedas de supermercados (a `Inputs/Supermercados/html/AAAA-MM-DD`);
-   - corre `python Code/proyeccion_ipc.py --desde-macro` (sin red; log en `Outputs/temporal/log_macro.txt`), que
-     deja los resultados en `Outputs/temporal/IPC_Chile_Proyecciones_nuevo.xlsx`;
-   - abre `Outputs/IPC_Chile_Proyecciones.xlsx`, guarda un respaldo en `Outputs/respaldo/` y **pega** cada hoja del script
-     (fórmulas, valores y formatos desde A1; se vacían las filas que sobran). Las hojas propias y las columnas a la
-     derecha de lo que escribe el script no se tocan. Luego guarda ese mismo libro (no lo reemplaza) y lo deja abierto.
-3. **Sin abrir Excel (desde VS Code o Spyder):** con el lanzador guardado como `proyeccion_ipc/Actualizar_Proyeccion_IPC.xlsm`,
-   basta correr `python Code/proyeccion_ipc.py`. Si Python no tiene internet, el script abre Excel oculto, corre la
-   macro (que descarga, vuelve a llamar al script con `--desde-macro` y pega en el `.xlsx`) y cierra Excel. Para
-   forzarlo: `--via-excel`. Requiere `pywin32` (viene con Anaconda). Tener cerrado `IPC_Chile_Proyecciones.xlsx`.
-4. Variables opcionales: `PYTHON_IPC` (ruta de `python.exe` si no está en las ubicaciones habituales de Anaconda) y
-   `PROYECCION_IPC_DIR` (carpeta del proyecto, si Excel no la encuentra; si no, la pide una vez y la recuerda).
+1. **Una vez:** libro en blanco → Alt+F11 → *Archivo* → *Importar archivo…* → `minuta_ipc/Code/LanzadorIPC.bas` →
+   guardarlo como *Libro de Excel habilitado para macros* con el nombre `Lanzador_IPC.xlsm` en la carpeta que
+   contiene `minuta_ipc` y `proyeccion_ipc` (o dentro de una de ellas).
+2. **Cada mes, desde VS Code o Spyder:** `python Code/proyeccion_ipc.py`. Si Python no tiene internet, el script
+   abre Excel oculto con el lanzador; la macro descarga lo listado en `Inputs/descargas_macro.csv` (IPC del INE,
+   series de la BDE si existen `BCCH_USER` y `BCCH_PASS`, y búsquedas de supermercados), vuelve a correr el script
+   con `--desde-macro` (log en `Outputs/temporal/log_macro.txt`) y pega los resultados en `Base_IPC.xlsx`. Para
+   forzarlo: `--via-excel`. Requiere `pywin32` (viene con Anaconda). También se puede abrir el lanzador y correr
+   `ActualizarProyeccionIPC` (o un botón asignado a esa macro).
+3. **Pegado en `Base_IPC.xlsx`:** se guarda un respaldo en `minuta_ipc/Outputs/respaldo/` y se pega cada hoja del
+   script (fórmulas, valores y formatos desde A1; se vacían las filas que sobran). Las hojas de la minuta, las hojas
+   propias y las columnas a la derecha de lo que escribe el script no se tocan. Si `Base_IPC.xlsx` no existe pero sí
+   el libro antiguo `Outputs/IPC_Chile_Proyecciones.xlsx`, se parte de este (con sus hojas propias).
+4. Variable opcional `PYTHON_IPC`: ruta de `python.exe` para el botón, si no está en las ubicaciones habituales de
+   Anaconda.
 
-Para el nowcast de alimentos conviene correr la macro (o solo abrirla y descargar) varias veces en el mes: cada día
-con descarga queda como una foto en `Inputs/Supermercados/AAAA-MM-DD.csv` (los HTML se borran al procesarlos).
-La tabla de precios ENAP está escrita en el script (`ENAP_INFORMES`): se agrega una fila por informe semanal.
-Corriendo Python directamente (sin la macro), el script también pega en el libro existente en vez de reemplazarlo.
+Para el nowcast de alimentos conviene descargar varias veces en el mes: cada día con descarga queda como una foto en
+`Inputs/Supermercados/AAAA-MM-DD.csv` (los HTML se borran al procesarlos). La tabla de precios ENAP está escrita en el
+script (`ENAP_INFORMES`): se agrega una fila por informe semanal.
 
 ## Modelos
 
@@ -78,7 +73,7 @@ Corriendo Python directamente (sin la macro), el script también pega en el libr
 - **Nowcast**: precio diario de gasolina y diésel reconstruido con los informes semanales de ENAP (tabla
   `ENAP_INFORMES` al inicio del script; agregar cada informe nuevo) y el escenario vigente (`ENAP_ESCENARIOS`): techo legal de la Ley 21.857 hasta el 7-abr-2027.
 
-## `Outputs/IPC_Chile_Proyecciones.xlsx`
+## Hojas de la proyección en `Base_IPC.xlsx`
 
 Hojas agregadas al estilo del Excel automatizado:
 

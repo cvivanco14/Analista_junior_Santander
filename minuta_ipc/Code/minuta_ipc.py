@@ -6,12 +6,17 @@ Uso (desde minuta_ipc/Code, o con F5 en Spyder / VS Code):
     python minuta_ipc.py --sin-descarga     # usa los Excel ya guardados en Inputs/INE/
     python minuta_ipc.py --mes 2026-07      # genera la minuta de un mes anterior
     python minuta_ipc.py --sin-anexo        # omite el anexo de 172 subclases (más rápido)
+    python minuta_ipc.py --via-excel        # cortafuego: Excel oculto descarga (automático si no hay internet)
+
+Cortafuego: si Python no tiene internet y existe Lanzador_IPC.xlsm (macro Code/LanzadorIPC.bas), el script abre
+Excel oculto, que descarga los datos del INE, vuelve a correr este script con --desde-macro y pega en Base_IPC.xlsx.
 
 Carpetas (relativas a este archivo, funcionan en cualquier computador):
     Code/          minuta_ipc.py, ipc.py, graficos_ipc.py, anexo_subclases.py
     Inputs/        insumos fijos (matriz_productos.csv, historico_bcch_indices.csv, ...)
     Inputs/INE/    Excel descargados del INE (se reemplazan en cada corrida)
-    Outputs/       "Minuta IPC <mes> <año>.pdf", IPC_Base.xlsx (datos de cada gráfico y cuadro) e
+    Outputs/       "Minuta IPC <mes> <año>.pdf", Base_IPC.xlsx (datos de cada gráfico y cuadro; compartido con
+                   la proyección: se pegan las hojas de la minuta sin tocar las demás) e
                    IPC_Base_Subclases.xlsx (datos de los gráficos del anexo de subclases)
     Outputs/figuras/  gráficos PNG de la minuta y del anexo (se regeneran)
 
@@ -43,11 +48,14 @@ INSUMOS = INPUTS                 # insumos fijos (CSV)
 DATOS = INPUTS / "INE"           # Excel descargados del INE
 FIGURAS = OUTPUTS / "figuras"    # PNG intermedios
 SALIDA = OUTPUTS                 # PDF de la minuta
-BASE_XLSX = OUTPUTS / "IPC_Base.xlsx"  # datos de los gráficos y cuadros (se reescribe en cada corrida)
+BASE_XLSX = OUTPUTS / "Base_IPC.xlsx"  # libro de trabajo compartido con la proyección (se pega, no se reemplaza)
+BASE_NUEVA = OUTPUTS / "temporal" / "Base_IPC_minuta.xlsx"  # hojas de la minuta de esta corrida, para pegar
+MANIFIESTO = INPUTS / "descargas_macro.csv"  # lo que descarga la macro de Excel si hay cortafuego
 SUBCLASES_XLSX = OUTPUTS / "IPC_Base_Subclases.xlsx"  # datos de los gráficos del anexo de subclases
 sys.path.insert(0, str(CODE))    # para importar los módulos hermanos aunque se corra desde otra carpeta
 
 import anexo_subclases  # noqa: E402
+import cortafuego  # noqa: E402
 import graficos_ipc as g  # noqa: E402
 import ipc  # noqa: E402
 
@@ -327,7 +335,7 @@ def generar_figuras(m: Mes):
     t = lambda x: f"Gráfico {len(figs) + 1}: {x}"  # noqa: E731
     nota_bc = "Fuente: INE y Banco Central de Chile."
     cc = ipc.CAMBIO_CANASTA
-    m.datos = {}  # hoja de IPC_Base.xlsx -> DataFrame con los datos de cada gráfico
+    m.datos = {}  # hoja de Base_IPC.xlsx -> DataFrame con los datos de cada gráfico
 
     def guardar(nombre, columnas: dict):
         m.datos[f"G{len(figs) + 1} {nombre}"] = pd.DataFrame(columnas)
@@ -397,8 +405,9 @@ def _sin_html(x):
     return re.sub(r"<[^>]+>", "", str(x)).replace("&nbsp;", " ") if isinstance(x, str) else x
 
 
-def guardar_base(m: Mes, ruta=BASE_XLSX):
-    """IPC_Base.xlsx: una hoja por gráfico (G1, G2, ...) y por cuadro, más una hoja Índice."""
+def guardar_base(m: Mes, ruta=BASE_NUEVA):
+    """Hojas de la minuta para Base_IPC.xlsx: una por gráfico (G1, G2, ...) y por cuadro, más "Índice minuta".
+    Se escriben en un libro aparte (ruta) que luego se pega en Base_IPC.xlsx sin tocar sus otras hojas."""
     from openpyxl.styles import Alignment, Font, PatternFill
 
     hojas = {}
@@ -422,9 +431,9 @@ def guardar_base(m: Mes, ruta=BASE_XLSX):
     ruta.parent.mkdir(parents=True, exist_ok=True)
     try:
         with pd.ExcelWriter(ruta, engine="openpyxl") as xl:
-            indice.to_excel(xl, sheet_name="Índice", index=False)
-            xl.sheets["Índice"].column_dimensions["A"].width = 30
-            xl.sheets["Índice"].column_dimensions["B"].width = 90
+            indice.to_excel(xl, sheet_name="Índice minuta", index=False)
+            xl.sheets["Índice minuta"].column_dimensions["A"].width = 30
+            xl.sheets["Índice minuta"].column_dimensions["B"].width = 90
             for hoja, (df, _, es_grafico) in hojas.items():
                 df.to_excel(xl, sheet_name=hoja, index=False)
                 ws = xl.sheets[hoja]
@@ -563,13 +572,25 @@ def main():
     ap.add_argument("--sin-descarga", action="store_true", help="usar los Excel ya guardados en Inputs/INE/")
     ap.add_argument("--mes", help="mes del reporte AAAA-MM (por defecto, el último publicado)")
     ap.add_argument("--sin-anexo", action="store_true", help="omitir el anexo de gráficos por subclase")
+    ap.add_argument("--via-excel", action="store_true",
+                    help="cortafuego: Excel (oculto) descarga y corre todo (automático si Python no tiene internet "
+                         "y existe Lanzador_IPC.xlsm)")
+    ap.add_argument("--desde-macro", action="store_true",
+                    help="sin red: usa lo que descargó la macro de Excel; la macro pega en Base_IPC.xlsx")
     args = ap.parse_args()
+    cortafuego.escribir_manifiesto(MANIFIESTO, [("INE", url, f"Inputs\\INE\\{nombre}")
+                                                for nombre, url in ipc.ARCHIVOS.items()])
     faltan = [f for f in ("matriz_productos.csv", "historico_bcch_indices.csv", "pesos_canasta_2018.csv",
                           "difusion_historica.csv", "ipc_base2018_alimentos.csv", "subclases_bcch_1989_2023.csv")
               if not (INSUMOS / f).is_file()]
     if faltan:
         sys.exit(f"Faltan insumos en {INSUMOS}:\n    " + "\n    ".join(faltan))
-    if not args.sin_descarga:
+    if not (args.sin_descarga or args.desde_macro) and cortafuego.usar_excel(
+            PROYECTO, next(iter(ipc.ARCHIVOS.values())), args.via_excel):
+        extra = (["--mes", args.mes] if args.mes else []) + (["--sin-anexo"] if args.sin_anexo else [])
+        cortafuego.correr_via_excel(PROYECTO, Path(__file__).name, extra)
+        return
+    if not (args.sin_descarga or args.desde_macro):
         print("Descargando índices del INE...")
         ipc.descargar(DATOS)
     d = ipc.cargar(DATOS, INSUMOS)
@@ -589,7 +610,11 @@ def main():
     armar_pdf(m, figs, ruta, figs_sub)
     print(f"Listo: {ruta}")
     if guardar_base(m):
-        print(f"Datos de los gráficos: {BASE_XLSX}")
+        if args.desde_macro:                       # la macro de Excel pega en Base_IPC.xlsx
+            cortafuego.dejar_para_la_macro(PROYECTO, [(BASE_NUEVA, BASE_XLSX)])
+            print(f"Datos de los gráficos: {BASE_NUEVA} (la macro los pega en {BASE_XLSX})")
+        else:
+            cortafuego.actualizar_libro(BASE_NUEVA, BASE_XLSX)
 
 
 if __name__ == "__main__":
