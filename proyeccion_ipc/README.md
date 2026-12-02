@@ -36,6 +36,19 @@ Igual que en la minuta IMCE: una vez por computador y nunca dentro del script. A
 También acepta la variable `BCCH_API_token`, o usuario y clave de la API en `BCCH_USER` y `BCCH_PASS`. Si el BCCh
 rechaza la credencial, el script dice de dónde la tomó y cómo corregirla, sin mostrarla.
 
+## Dónde está Base_IPC.xlsx
+
+El libro de trabajo es `Outputs/Base_IPC.xlsx` de la carpeta de la Minuta IPC (la que tiene `Code/minuta_ipc.py`).
+El script la busca sin rutas de usuario, en este orden:
+
+1. la variable de entorno `MINUTA_IPC_DIR`, si existe;
+2. una carpeta hermana de la proyección (`minuta_ipc`, `IPC` u otro nombre);
+3. subiendo desde la carpeta de la proyección, `10_Bases y Analisis/Local/IPC` (en SharePoint: la proyección en
+   `General/03_Personales/CV/Proyecciones IPC` y la minuta en `General/10_Bases y Analisis/Local/IPC`).
+
+El lanzador `Lanzador_IPC.xlsm` se busca en las mismas carpetas. Al inicio de cada corrida el script muestra qué
+`Base_IPC.xlsx` va a usar. `BASE_IPC` fija directamente la ruta del libro.
+
 ## Si el cortafuego no deja correr las descargas: Lanzador_IPC.xlsm
 
 Excel sí puede descargar, así que un libro lanzador hace las descargas y Python corre sin red. El lanzador es el

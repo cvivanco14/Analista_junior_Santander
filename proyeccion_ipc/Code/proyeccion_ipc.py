@@ -1968,14 +1968,22 @@ def construir_excel(R, destino=None, hojas=None):
 
 
 # Libro de trabajo compartido con la Minuta IPC: <carpeta de la minuta>\Outputs\Base_IPC.xlsx. La carpeta de la minuta
-# es la que, junto a esta, tiene Code\minuta_ipc.py (se llame minuta_ipc, IPC u otro nombre); si no hay, se usa
-# Outputs\Base_IPC.xlsx de este proyecto. La variable de entorno BASE_IPC permite fijar otra ruta.
+# (la que tiene Code\minuta_ipc.py) se busca, en orden: en la variable de entorno MINUTA_IPC_DIR; como carpeta hermana
+# de esta (minuta_ipc, IPC u otro nombre); y subiendo desde esta carpeta, en <carpeta>\RUTA_MINUTA (en SharePoint:
+# General\03_Personales\CV\Proyecciones IPC -> General\10_Bases y Analisis\Local\IPC). Rutas relativas, sin usuario.
+# Si no se encuentra, se usa Outputs\Base_IPC.xlsx de este proyecto. La variable BASE_IPC permite fijar el libro.
 # Nunca se reemplaza: se pegan solo las hojas de este script.
+RUTA_MINUTA = Path("10_Bases y Analisis") / "Local" / "IPC"
+
+
 def _carpeta_minuta():
+    candidatas = [Path(os.environ["MINUTA_IPC_DIR"])] if os.environ.get("MINUTA_IPC_DIR") else []
+    candidatas.append(PROYECTO.parent / "minuta_ipc")
     try:
-        candidatas = [PROYECTO.parent / "minuta_ipc", *sorted(PROYECTO.parent.iterdir())]
+        candidatas += sorted(d for d in PROYECTO.parent.iterdir() if d.is_dir())
     except OSError:
-        return None
+        pass
+    candidatas += [anc / RUTA_MINUTA for anc in PROYECTO.parents]
     return next((d for d in candidatas if d != PROYECTO and (d / "Code" / "minuta_ipc.py").is_file()), None)
 
 
@@ -2862,8 +2870,8 @@ def _hay_internet():
 
 
 def _lanzador():
-    """Lanzador_IPC.xlsm en esta carpeta, en su carpeta madre o en una carpeta hermana (p. ej. la de la minuta)."""
-    for c in (PROYECTO, PROYECTO.parent):
+    """Lanzador_IPC.xlsm en esta carpeta, en la de la minuta, en su carpeta madre o en una carpeta hermana."""
+    for c in (PROYECTO, *([_MINUTA] if _MINUTA else []), PROYECTO.parent):
         if (c / NOMBRE_LANZADOR).exists():
             return c / NOMBRE_LANZADOR
     return next(iter(sorted(PROYECTO.parent.glob(f"*/{NOMBRE_LANZADOR}"))), None)
@@ -2918,6 +2926,11 @@ def main():
                          "Outputs\\temporal para que la macro lo pegue")
     args = ap.parse_args()
     OUTPUTS.mkdir(parents=True, exist_ok=True)
+    if _MINUTA is None and not os.environ.get("BASE_IPC"):
+        log(f"⚠️ No encontré la carpeta de la Minuta IPC (ni junto a esta ni en ...\\{RUTA_MINUTA}); se usa {BASE_IPC}. "
+            "Define MINUTA_IPC_DIR con la ruta de la carpeta de la minuta si está en otro lugar.")
+    else:
+        log(f"Base_IPC: {BASE_IPC}")
     escribir_manifiesto()
     if args.solo_scraping:
         scraping_supermercados()
