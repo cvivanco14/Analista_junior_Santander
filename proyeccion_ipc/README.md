@@ -64,12 +64,16 @@ script (`ENAP_INFORMES`): se agrega una fila por informe semanal.
 
 ## Modelos
 
-- **Modelo A (agregados, recomendado como central)**: 11 bloques de la partición sin volátiles / volátiles
+**Proyección central = Modelo A con nowcast de combustibles.** Se reparte entre las 172 subclases (variación relativa
+del Modelo B dentro de cada bloque más una constante por bloque, con gasolina, diésel y parafina fijas en su nowcast),
+de modo que los agregados de `Base_IPC.xlsx` replican exactamente el Modelo A.
+
+- **Modelo A (agregados, central)**: 11 bloques de la partición sin volátiles / volátiles
   (Carlomagno, Fornero y Sansone), con cuatro ecuaciones por bloque ancladas a las expectativas: estacional, AR, con
   impulsores macro, y con corrección de error frente a las tendencias comunes detectadas por pares (Carlomagno y
   Espasa). Se combinan por el error fuera de muestra.
 - **Modelo B (subclases)**: una ecuación por cada una de las 172 subclases, con corrección de error frente a su bloque
-  cuando el test lo acepta. Es la base editable del Excel.
+  cuando el test lo acepta. Da la dinámica relativa entre subclases y sirve de referencia.
 - **Nowcast**: precio diario de gasolina y diésel reconstruido con los informes semanales de ENAP (tabla
   `ENAP_INFORMES` al inicio del script; agregar cada informe nuevo) y el escenario vigente (`ENAP_ESCENARIOS`): techo legal de la Ley 21.857 hasta el 7-abr-2027.
 
@@ -77,8 +81,7 @@ script (`ENAP_INFORMES`): se agrega una fila por informe semanal.
 
 La proyección pega en `Base_IPC.xlsx` solo estas hojas (lista `HOJAS_BASE` del script):
 `Agregados`, `Var_mm`, `Var_12m`, `Indices`, `Productos`, `Var_mm_subclases`, `Incidencias`, `Difusion`,
-`Subclases`, `Matriz`, `Resumen_Proyecciones`, `Proy_mm`, `Nowcast_ENAP`, `Supermercados`, `Nowcast_backtest` y
-`Macro_BDE`. El libro completo de cada corrida (con `LEEME`, `Resumen`, `Modelo_agregados`,
+`Subclases`, `Matriz`, `Resumen_Proyecciones`, `Proy_mm`, `Nowcast_ENAP`, `Supermercados` y `Macro_BDE`. El libro completo de cada corrida (con `LEEME`, `Resumen`, `Modelo_agregados`,
 `Incidencias_bloques_A`, `Evaluacion`, `Test_DM` y `Fuentes`) queda en `Outputs/Proyeccion_IPC_completo.xlsx`.
 La Minuta IPC actualiza además, el día 8, las columnas del mes publicado en `Indices` y `Productos`.
 
@@ -98,13 +101,15 @@ Libro autocontenido con fórmulas: `Matriz` (283 productos) → `Subclases` (pes
 de nov-dic están enlazados al nowcast. Si hay LibreOffice instalado, el script deja el libro recalculado; Excel lo
 recalcula al abrirlo.
 
-## Nowcast de alimentos (supermercados)
+## Precios de supermercados (referencia)
+
+No entran en la proyección central (que solo usa el nowcast de combustibles); se registran en la hoja `Supermercados`.
 
 Cada corrida (o `--solo-scraping`) guarda en `Inputs/Supermercados/AAAA-MM-DD.csv` los precios online de Jumbo,
 Santa Isabel y Tottus para 34 productos de alimentos del IPC (~16% del IPC). La lista de búsquedas y filtros está en
 `CANASTA_SUPER`, al inicio de la sección de supermercados del script. Con fotos en dos meses seguidos se calcula,
 como el INE, un índice Jevons por producto (promedio mensual por SKU, relativo entre meses y media geométrica), que
-reemplaza a los modelos en esos productos para el mes en curso. Mientras no haya dos meses completos, con al menos dos fotos del mes separadas por una semana se usa el
+puede reemplazar a los modelos en esos productos (`nowcast_fijos_productos(..., supermercados=True)`). Mientras no haya dos meses completos, con al menos dos fotos del mes separadas por una semana se usa el
 *arrastre*: cuánto cambiaría el promedio del mes siguiente si los precios se quedaran en la última foto. Para que funcione hay que correr el scraping todos
 los días. Lider (cola queue-it) y Unimarc (bloqueo anti-bots) no permiten descargas automáticas, y ODEPA tiene un
 certificado TLS de una autoridad no reconocida.
