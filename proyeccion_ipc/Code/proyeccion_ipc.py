@@ -1539,6 +1539,21 @@ def guardar_csv(R):
 # =====================================================================================================
 # 8. EXCEL AUTOCONTENIDO (con fórmulas)
 # =====================================================================================================
+def formato_santander(wb):
+    """Formato de los libros de trabajo: primera fila rojo Santander (texto blanco en negrita) y el resto en blanco,
+    sin rellenos de color. Se conservan negritas, formatos de número y anchos."""
+    from openpyxl.styles import Font, PatternFill
+    rojo, sin = PatternFill("solid", fgColor="EC0000"), PatternFill(fill_type=None)
+    for ws in wb.worksheets:
+        for fila in ws.iter_rows():
+            for c in fila:
+                if c.row == 1:
+                    c.fill = rojo
+                    c.font = Font(bold=True, color="FFFFFF")
+                elif c.fill is not None and c.fill.fill_type:
+                    c.fill = sin
+
+
 def construir_excel(R, destino=None, hojas=None, base_ipc=False):
     """Libro con fórmulas. base_ipc=True: estructura de Base_IPC.xlsx (sin proyecciones): Indices y Productos solo con
     los meses publicados y las columnas hasta H_FIN vacías; las fórmulas de las demás hojas quedan en blanco
@@ -2040,6 +2055,7 @@ def construir_excel(R, destino=None, hojas=None, base_ipc=False):
              "Nowcast_backtest", "Supermercados", "Macro_BDE", "Fuentes"]
     orden = [n for n in orden if n in wb.sheetnames]
     wb._sheets = [wb[n] for n in orden]
+    formato_santander(wb)
     wb.save(destino)
     _recalcular(destino)
     # libro completo (con LEEME, evaluación y tests) para consulta; al libro de trabajo solo van las hojas pedidas
@@ -2216,7 +2232,8 @@ def _pegar_con_excel(nuevo, destino, borrar=()):
                                   "a correr.")
         nombres = [h.name for h in dst.sheets]
         for hs in src.sheets:
-            hd = dst.sheets[hs.name] if hs.name in nombres else dst.sheets.add(hs.name, after=dst.sheets[-1])
+            nueva = hs.name not in nombres
+            hd = dst.sheets.add(hs.name, after=dst.sheets[-1]) if nueva else dst.sheets[hs.name]
             usado = hs.used_range
             filas, cols = usado.last_cell.row, usado.last_cell.column
             previo = hd.used_range.last_cell.row
@@ -2224,9 +2241,12 @@ def _pegar_con_excel(nuevo, destino, borrar=()):
                 hd.range((filas + 1, 1), (previo, cols)).clear_contents()
             rango = hs.range((1, 1), (filas, cols))
             hd.range((1, 1), (filas, cols)).formula = _formulas_con_texto(rango)
-            rango.api.Copy()
-            hd.range((1, 1)).api.PasteSpecial(-4122)            # xlPasteFormats
-            hd.range((1, 1)).api.PasteSpecial(8)                # xlPasteColumnWidths
+            if nueva:                                           # hoja nueva: con el formato del script
+                rango.api.Copy()
+                hd.range((1, 1)).api.PasteSpecial(-4122)        # xlPasteFormats
+                hd.range((1, 1)).api.PasteSpecial(8)            # xlPasteColumnWidths
+            else:                                               # hoja existente: solo formato de número
+                _formato_numero_excel(hs, hd, filas, cols)
         excel.api.CutCopyMode = False
         src.close()
         alertas = excel.display_alerts
@@ -2244,6 +2264,18 @@ def _pegar_con_excel(nuevo, destino, borrar=()):
 
 
 
+def _formato_numero_excel(hs, hd, filas, cols):
+    """Copia solo el formato de número (fechas mmm-yy, decimales) de cada columna; no toca colores, fuentes ni anchos."""
+    for j in range(1, cols + 1):
+        f1 = hs.range((1, j)).number_format
+        if f1 != "General":
+            hd.range((1, j)).number_format = f1
+        if filas > 1:
+            fd = hs.range((2, j)).number_format
+            if fd != "General":
+                hd.range((2, j), (filas, j)).number_format = fd
+
+
 def _formulas_con_texto(rango):
     """Fórmulas de un rango de xlwings, con los textos marcados con ' para que Excel no los convierta al pegarlos
     (p. ej. el encabezado "2026-11" en una fecha)."""
@@ -2258,7 +2290,8 @@ def _pegar_con_openpyxl(nuevo, destino, borrar=()):
     src = openpyxl.load_workbook(nuevo)
     dst = openpyxl.load_workbook(destino, keep_vba=destino.suffix.lower() == ".xlsm")
     for hs in src.worksheets:
-        hd = dst[hs.title] if hs.title in dst.sheetnames else dst.create_sheet(hs.title)
+        nueva = hs.title not in dst.sheetnames
+        hd = dst.create_sheet(hs.title) if nueva else dst[hs.title]
         filas, cols = hs.max_row, hs.max_column
         for fila in hd.iter_rows(min_row=1, max_row=max(hd.max_row, filas), max_col=cols):
             for c in fila:
@@ -2267,12 +2300,15 @@ def _pegar_con_openpyxl(nuevo, destino, borrar=()):
             for c in fila:
                 d = hd.cell(c.row, c.column)
                 d.value = c.value
-                if c.has_style:
+                if nueva and c.has_style:                       # hoja nueva: con el formato del script
                     d.font, d.fill, d.border = copy(c.font), copy(c.fill), copy(c.border)
-                    d.alignment, d.number_format = copy(c.alignment), c.number_format
-        for letra, dim in hs.column_dimensions.items():
-            hd.column_dimensions[letra].width = dim.width
-        hd.freeze_panes = hs.freeze_panes
+                    d.alignment = copy(c.alignment)
+                if c.number_format != "General":                # siempre: formato de número (fechas, decimales)
+                    d.number_format = c.number_format
+        if nueva:
+            for letra, dim in hs.column_dimensions.items():
+                hd.column_dimensions[letra].width = dim.width
+            hd.freeze_panes = hs.freeze_panes
     for n in borrar:
         if n in dst.sheetnames:
             del dst[n]
@@ -2291,7 +2327,7 @@ def _texto_celda(v):
 
 def actualizar_celdas(nuevo=CELDAS_NUEVO, destino=BASE_PROY):
     """Escribe los meses publicados de Indices y Productos celda a celda (mes en la fila 1, código en la columna A),
-    reemplazando la fórmula de proyección por el dato del INE y quitándole el sombreado. No toca nada más."""
+    reemplazando la fórmula de proyección por el dato del INE. Solo valores: no toca formatos ni nada más."""
     if not destino.exists():
         return
     wbn = openpyxl.load_workbook(nuevo, read_only=True)
@@ -2322,9 +2358,8 @@ def actualizar_celdas(nuevo=CELDAS_NUEVO, destino=BASE_PROY):
                     for c, vals in datos.items():
                         if cod.get(c) and vals[k] is not None:
                             celda = ws.range((cod[c], j))
-                            celda.value, celda.color = vals[k], None
+                            celda.value = vals[k]
                             total += 1
-                    ws.range((1, j)).color = ws.range((1, j - 1)).color
             dst.save()
             if not abierto:
                 dst.close()
@@ -2332,9 +2367,6 @@ def actualizar_celdas(nuevo=CELDAS_NUEVO, destino=BASE_PROY):
             if app:
                 app.quit()
     except ImportError:
-        from copy import copy
-
-        from openpyxl.styles import PatternFill
         dst = openpyxl.load_workbook(destino)
         for hoja, (meses, datos) in tablas.items():
             if hoja not in dst.sheetnames:
@@ -2349,9 +2381,7 @@ def actualizar_celdas(nuevo=CELDAS_NUEVO, destino=BASE_PROY):
                 for c, vals in datos.items():
                     if cod.get(c) and vals[k] is not None:
                         ws.cell(cod[c], j).value = vals[k]
-                        ws.cell(cod[c], j).fill = PatternFill()
                         total += 1
-                ws.cell(1, j).fill = copy(ws.cell(1, j - 1).fill)
         dst.calculation.fullCalcOnLoad = True
         dst.save(destino)
     log(f"Excel: {destino.name} (Indices y Productos: {total} celdas con datos publicados)")

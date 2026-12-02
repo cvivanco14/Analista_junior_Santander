@@ -14,7 +14,7 @@ Option Explicit
 '   2. Corre el script con --desde-macro (sin red). El script deja en <proyecto>\Outputs\temporal\pegar.txt
 '      qué libro de resultados va en qué libro de trabajo (Base_IPC.xlsx).
 '   3. Abre el libro de trabajo (Base_IPC.xlsx o Base_Proyecciones_IPC.xlsx; o usa el que esté abierto), guarda un respaldo en Outputs\respaldo\ y pega hoja por hoja
-'      (fórmulas, valores y formatos desde A1). Las hojas que no genera el script, y las columnas a la derecha de
+'      (fórmulas y valores desde A1, sin formato: se respetan los colores del libro; solo el formato de número). Las hojas que no genera el script, y las columnas a la derecha de
 '      lo que escribe, no se tocan. Guarda ese mismo libro (no lo reemplaza).
 '
 ' También se puede correr sin abrir Excel: python minuta_ipc.py / proyeccion_ipc.py abren este lanzador en un
@@ -345,9 +345,11 @@ Private Sub PegarResultados(ByVal rutaNuevo As String, ByVal libro As Workbook)
     Set src = Workbooks.Open(rutaNuevo, UpdateLinks:=0, ReadOnly:=True)
 
     ' primero se crean las hojas que falten, para que las fórmulas entre hojas encuentren sus referencias
+    Dim nuevas As String, j As Long, fmt As String
     For Each hs In src.Worksheets
         If Not ExisteHoja(libro, hs.Name) Then
             libro.Worksheets.Add(After:=libro.Worksheets(libro.Worksheets.Count)).Name = hs.Name
+            nuevas = nuevas & "|" & hs.Name & "|"
         End If
     Next hs
 
@@ -364,11 +366,23 @@ Private Sub PegarResultados(ByVal rutaNuevo As String, ByVal libro As Workbook)
         If previo > nf Then hd.Range(hd.Cells(nf + 1, 1), hd.Cells(previo, nc)).ClearContents
         ' fórmulas y valores (la propiedad Formula usa la sintaxis en inglés, igual en ambos libros)
         hd.Range(hd.Cells(1, 1), hd.Cells(nf, nc)).Formula = FormulasConTexto(hs.Range(hs.Cells(1, 1), hs.Cells(nf, nc)))
-        ' formatos y anchos de columna
-        hs.Range(hs.Cells(1, 1), hs.Cells(nf, nc)).Copy
-        hd.Range("A1").PasteSpecial Paste:=xlPasteFormats
-        hd.Range("A1").PasteSpecial Paste:=xlPasteColumnWidths
-        Application.CutCopyMode = False
+        If InStr(nuevas, "|" & hs.Name & "|") > 0 Then
+            ' hoja nueva: formatos y anchos del libro de resultados
+            hs.Range(hs.Cells(1, 1), hs.Cells(nf, nc)).Copy
+            hd.Range("A1").PasteSpecial Paste:=xlPasteFormats
+            hd.Range("A1").PasteSpecial Paste:=xlPasteColumnWidths
+            Application.CutCopyMode = False
+        Else
+            ' hoja existente: sin formato (se respetan colores, fuentes y anchos); solo el formato de número
+            For j = 1 To nc
+                fmt = hs.Cells(1, j).NumberFormat
+                If fmt <> "General" Then hd.Cells(1, j).NumberFormat = fmt
+                If nf > 1 Then
+                    fmt = hs.Cells(2, j).NumberFormat
+                    If fmt <> "General" Then hd.Range(hd.Cells(2, j), hd.Cells(nf, j)).NumberFormat = fmt
+                End If
+            Next j
+        End If
     Next hs
 
     src.Close SaveChanges:=False
@@ -410,7 +424,7 @@ End Function
 Private Sub ActualizarCeldas(ByVal rutaNuevo As String, ByVal libro As Workbook)
     ' Cada hoja de rutaNuevo trae meses en la fila 1 (desde B) y códigos en la columna A. Se escribe cada valor en la
     ' hoja del mismo nombre del libro, en la celda cuyo mes (fila 1) y código (columna A) coinciden; se reemplazan
-    ' las fórmulas de proyección de esos meses y se les quita el sombreado. No se toca nada más.
+    ' las fórmulas de esos meses. Solo valores: no se tocan formatos ni nada más.
     Dim src As Workbook, hs As Worksheet, hd As Worksheet, calc As Long
     Dim nfS As Long, ncS As Long, ncD As Long, nfD As Long, j As Long, i As Long, jd As Variant, id As Variant
     Dim cab As Object, cod As Object, v As Variant, k As Variant
@@ -448,10 +462,8 @@ Private Sub ActualizarCeldas(ByVal rutaNuevo As String, ByVal libro As Workbook)
                             If Not IsEmpty(v) And cod.Exists(k) Then
                                 id = cod(k)
                                 hd.Cells(id, jd).Value = v
-                                hd.Cells(id, jd).Interior.Pattern = xlNone
                             End If
                         Next i
-                        hd.Cells(1, jd).Interior.Color = hd.Cells(1, jd - 1).Interior.Color   ' encabezado de mes efectivo
                     End If
                 End If
             Next j

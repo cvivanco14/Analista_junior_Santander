@@ -3,8 +3,8 @@
 * Si Python no tiene internet, la descarga la hace Excel: el script abre el lanzador Lanzador_IPC.xlsm (macro
   LanzadorIPC.bas) en un Excel oculto; la macro descarga lo listado en Inputs/descargas_macro.csv, vuelve a llamar
   al script con --desde-macro (sin red) y pega los resultados en Base_IPC.xlsx.
-* Base_IPC.xlsx nunca se reemplaza: se pegan solo las hojas que genera el script (fórmulas, valores y formatos
-  desde A1), o solo las celdas de los meses publicados en Indices y Productos. Las demás hojas, columnas, gráficos
+* Base_IPC.xlsx nunca se reemplaza: se pegan solo las hojas que genera el script (fórmulas y valores desde A1, sin
+  formato: se respetan los colores del libro; solo se copia el formato de número), o solo las celdas de los meses publicados en Indices y Productos. Las demás hojas, columnas, gráficos
   y fórmulas del libro se conservan.
 """
 
@@ -144,7 +144,8 @@ def _pegar_con_excel(nuevo, destino):
                                   "a correr.")
         nombres = [h.name for h in dst.sheets]
         for hs in src.sheets:
-            hd = dst.sheets[hs.name] if hs.name in nombres else dst.sheets.add(hs.name, after=dst.sheets[-1])
+            nueva = hs.name not in nombres
+            hd = dst.sheets.add(hs.name, after=dst.sheets[-1]) if nueva else dst.sheets[hs.name]
             usado = hs.used_range
             filas, cols = usado.last_cell.row, usado.last_cell.column
             previo = hd.used_range.last_cell.row
@@ -152,9 +153,18 @@ def _pegar_con_excel(nuevo, destino):
                 hd.range((filas + 1, 1), (previo, cols)).clear_contents()
             rango = hs.range((1, 1), (filas, cols))
             hd.range((1, 1), (filas, cols)).formula = _formulas_con_texto(rango)
-            rango.api.Copy()
-            hd.range((1, 1)).api.PasteSpecial(-4122)            # xlPasteFormats
-            hd.range((1, 1)).api.PasteSpecial(8)                # xlPasteColumnWidths
+            if nueva:                                           # hoja nueva: con el formato del script
+                rango.api.Copy()
+                hd.range((1, 1)).api.PasteSpecial(-4122)        # xlPasteFormats
+                hd.range((1, 1)).api.PasteSpecial(8)            # xlPasteColumnWidths
+            else:                                               # hoja existente: solo formato de número
+                for j in range(1, cols + 1):
+                    f1 = hs.range((1, j)).number_format
+                    if f1 != "General":
+                        hd.range((1, j)).number_format = f1
+                    fd = hs.range((2, j)).number_format if filas > 1 else "General"
+                    if fd != "General":
+                        hd.range((2, j), (filas, j)).number_format = fd
         excel.api.CutCopyMode = False
         src.close()
         dst.save()
@@ -182,7 +192,8 @@ def _pegar_con_openpyxl(nuevo, destino):
     src = openpyxl.load_workbook(nuevo)
     dst = openpyxl.load_workbook(destino, keep_vba=destino.suffix.lower() == ".xlsm")
     for hs in src.worksheets:
-        hd = dst[hs.title] if hs.title in dst.sheetnames else dst.create_sheet(hs.title)
+        nueva = hs.title not in dst.sheetnames
+        hd = dst.create_sheet(hs.title) if nueva else dst[hs.title]
         filas, cols = hs.max_row, hs.max_column
         for fila in hd.iter_rows(min_row=1, max_row=max(hd.max_row, filas), max_col=cols):
             for c in fila:
@@ -191,12 +202,15 @@ def _pegar_con_openpyxl(nuevo, destino):
             for c in fila:
                 d = hd.cell(c.row, c.column)
                 d.value = c.value
-                if c.has_style:
+                if nueva and c.has_style:                       # hoja nueva: con el formato del script
                     d.font, d.fill, d.border = copy(c.font), copy(c.fill), copy(c.border)
-                    d.alignment, d.number_format = copy(c.alignment), c.number_format
-        for letra, dim in hs.column_dimensions.items():
-            hd.column_dimensions[letra].width = dim.width
-        hd.freeze_panes = hs.freeze_panes
+                    d.alignment = copy(c.alignment)
+                if c.number_format != "General":                # siempre: formato de número (fechas, decimales)
+                    d.number_format = c.number_format
+        if nueva:
+            for letra, dim in hs.column_dimensions.items():
+                hd.column_dimensions[letra].width = dim.width
+            hd.freeze_panes = hs.freeze_panes
     dst.calculation.fullCalcOnLoad = True
     dst.save(destino)
 
@@ -214,7 +228,7 @@ def _texto(v):
 def actualizar_celdas(nuevo: Path, destino: Path) -> None:
     """Para cada hoja de `nuevo` (fila 1: meses "AAAA-MM"; columna A: códigos), escribe sus valores en la hoja del
     mismo nombre de `destino`, en la celda cuyo encabezado (fila 1) y código (columna A) coinciden. Reemplaza las
-    fórmulas de proyección de esos meses por el dato publicado y les quita el sombreado; no toca nada más."""
+    fórmulas de esos meses por el dato publicado. Solo valores: no toca formatos ni nada más."""
     if not destino.exists():
         print(f"Aviso: no existe {destino}; Indices y Productos se actualizan cuando exista (corre la proyección).")
         return
@@ -274,11 +288,8 @@ def _celdas_con_excel(nuevo, destino):
                 for c, vals in datos.items():
                     i = cod.get(c)
                     if i is not None and vals[k] is not None:
-                        celda = ws.range((i, j))
-                        celda.value = vals[k]
-                        celda.color = None
+                        ws.range((i, j)).value = vals[k]
                         total += 1
-                ws.range((1, j)).color = ws.range((1, j - 1)).color  # encabezado con color de mes efectivo
         if dst.app.api.CutCopyMode:
             dst.app.api.CutCopyMode = False
         dst.save()
@@ -291,10 +302,7 @@ def _celdas_con_excel(nuevo, destino):
 
 
 def _celdas_con_openpyxl(nuevo, destino):
-    from copy import copy
-
     import openpyxl
-    from openpyxl.styles import PatternFill
     tablas = _leer_tabla(nuevo)
     dst = openpyxl.load_workbook(destino, keep_vba=destino.suffix.lower() == ".xlsm")
     total = 0
@@ -313,9 +321,7 @@ def _celdas_con_openpyxl(nuevo, destino):
                 i = cod.get(c)
                 if i is not None and vals[k] is not None:
                     ws.cell(i, j).value = vals[k]
-                    ws.cell(i, j).fill = PatternFill()
                     total += 1
-            ws.cell(1, j).fill = copy(ws.cell(1, j - 1).fill)
     dst.calculation.fullCalcOnLoad = True
     dst.save(destino)
     return total
