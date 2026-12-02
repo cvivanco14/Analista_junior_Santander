@@ -2,14 +2,14 @@
 
 ## Minuta IMCE (`run_minuta_imce.py`, `Code/`, `Inputs/`, `Outputs/`)
 
-Presentación mensual de 16 láminas en PPTX (gráficos nativos editables, con sus datos en "Editar
+Presentación mensual de 18 láminas en PPTX (gráficos nativos editables, con sus datos en "Editar
 datos") y PDF, con `formato_graficos.py`. Misma estructura que la Minuta de Remuneraciones:
 
 | Carpeta / archivo | Contenido |
 |---|---|
 | `run_minuta_imce.py` | Lanzador: corre `Code/minuta_imce.py` (F5 en Spyder). `SIN_DESCARGA = True` usa el `Inputs/imce.csv` existente. |
 | `Code/` | `minuta_imce.py` (arma la presentación y antes corre `datos_imce.py`) y `datos_imce.py` (descarga y Excel de bases). |
-| `Inputs/` | `imce.csv` (series de la API del BCCh), `Base_IMCE_plantilla.xlsx` (planilla IMCE con hojas `IMCE` y `Grafs`) y `hacienda_imce_sa.csv` (referencia). |
+| `Inputs/` | `imce.csv` (series de la API del BCCh), `imacec_ocupados.csv` (Imacec, Imacec no minero y ocupados del INE, de la BDE), `Base_IMCE_plantilla.xlsx` (planilla IMCE con hojas `IMCE` y `Grafs`) y `hacienda_imce_sa.csv` (referencia). |
 | `Outputs/` | `Base_IMCE.xlsx` y `Presentación_IMCE_<mes>_<año>.pptx`, `.pdf` y `_datos.xlsx` (datos de cada gráfico). Al empezar, las presentaciones anteriores pasan a `Outputs/<año>/` con la fecha al inicio del nombre; `Base_IMCE.xlsx` no se mueve. |
 
 ```bash
@@ -18,7 +18,8 @@ python imce/run_minuta_imce.py
 
 **Láminas.** Portada; resumen y resumen sin minería (con gráfico por mes calendario); principales
 resultados (2); y luego, cada lámina de gráficos con una viñeta por gráfico con el dato del mes y su
-diferencia con el mes anterior (por sobre / por debajo), sin el número al final de las líneas:
+diferencia con el mes anterior (en paréntesis, "p. m/m"; por sobre / por debajo), sin el número al final
+de las líneas:
 
 | Lámina | Gráficos |
 |---|---|
@@ -27,18 +28,25 @@ diferencia con el mes anterior (por sobre / por debajo), sin el número al final
 | 8 | Expectativas de salarios, costos y precios por sector |
 | 9 | Promedio simple de los sectores: salarios (construcción e industria), costos y precios |
 | 10 | Expectativas de empleo por sector |
-| 11 | Promedio simple de expectativas de empleo |
-| 12 | Situación actual de inventarios y demanda (desest.) por sector |
-| 13 | Promedio simple de inventarios (comercio e industria) y de demanda (desest.) |
-| 14 | Expectativas de inversión, ventas y producción |
-| 15 y 16 | Índices compuestos OCSI/PCSI y CFEI/OFEI con contribuciones por sector |
+| 11 | Promedio de expectativas de empleo y su comparación con los ocupados del INE (var. % a/a, eje derecho), con la correlación en la viñeta |
+| 12 | Situación actual de inventarios y demanda (desest.) por sector (eje de 20 a 80) |
+| 13 | Promedio de inventarios (comercio e industria) y de demanda (desest.) (eje de 20 a 80) |
+| 14 | Uso de capacidad de la industria (% de la capacidad) con su promedio histórico |
+| 15 | Expectativas de inversión, ventas y producción |
+| 16 | IMCE e Imacec: tabla con los diez indicadores más correlacionados con el Imacec (var. % a/a del trimestre móvil, desde 2010 sin 2020-21) y gráfico del más correlacionado |
+| 17 y 18 | Índices compuestos OCSI/PCSI y CFEI/OFEI con contribuciones por sector |
 
-**Pesos de los índices compuestos.** Participación en el PIB 2018 (BCCh, cuentas nacionales
-referencia 2018): comercio 9,2%, construcción 6,5% e industria 9,6%, normalizada entre los tres
-sectores (36,4%, 25,7% y 37,9%). La planilla de Hacienda usaba "Comercio, restaurantes y hoteles"
-(11,4%), que daba 41,4% / 23,6% / 35,0%; pero el IMCE comercio no encuesta restaurantes ni hoteles.
+Imacec (`F032.IMC.IND.Z.Z.EP18.Z.Z.0.M` y no minero `...EP18.N03...`) y ocupados del INE
+(`F049.OCU.PMT.INE9.01.M`) se descargan de la BDE del BCCh junto con el IMCE. Si no están, la minuta
+omite la comparación con los ocupados y la lámina de correlaciones, y lo avisa.
+
+**Pesos de los índices compuestos.** Participación en el PIB de 2025 (BCCh, cuentas nacionales
+referencia 2018, % del PIB nominal): comercio 7,8%, construcción 6,0% e industria 9,0%, normalizada
+entre los tres sectores (34,2%, 26,3% y 39,5%). Comercio es solo "Comercio", sin restaurantes y hoteles
+(el IMCE comercio no los encuesta; la planilla de Hacienda los incluía). En `datos_imce.py` están las
+participaciones de 2018 a 2025 (`PIB_PARTICIPACION`); para usar otro año, cambiar `ANIO_PESOS`.
 Referencia: el IMCE sin minería que publica ICARE pondera fijo comercio 31,1%, construcción 22,7% e
-industria 46,2% (se verifica exacto en toda la serie). Los pesos están en `PIB_2018` de `datos_imce.py`.
+industria 46,2%.
 
 - `Base_IMCE.xlsx` se actualiza en cada corrida. Si no existe, se crea copiando
   `Inputs/Base_IMCE_plantilla.xlsx` (o, si falta, la ubicación anterior `IMCE\Base\IMCE.xlsx`).
@@ -48,9 +56,10 @@ industria 46,2% (se verifica exacto en toda la serie). Los pesos están en `PIB_
   hojas y gráficos propios se conservan; los gráficos (hoja `Grafs` y el de la hoja `IMCE`) se
   extienden hasta el último mes.
 - Hojas que agrega: `SA` (desestacionalizadas con STL), `Pesos` (se crea una vez; si cambias los
-  pesos, se respetan; los pesos anteriores de Hacienda se reemplazan solos), `Compuestos` (OCSI/PCSI/CFEI/OFEI con fórmulas sobre `SA` y `Pesos`),
+  pesos, se respetan; los pesos de versiones anteriores del script se actualizan solos), `Compuestos` (OCSI/PCSI/CFEI/OFEI con fórmulas sobre `SA` y `Pesos`),
   `Promedios` (promedio simple de los sectores de precios, costos, demanda, demanda desestacionalizada,
-  salarios, empleo e inventarios, con fórmulas `=AVERAGE(...)` sobre `IMCE` y `SA`) y `Léeme`.
+  salarios, empleo e inventarios, con fórmulas `=AVERAGE(...)` sobre `IMCE` y `SA`), `Imacec y empleo`
+  (Imacec, Imacec no minero y ocupados, con su variación a/a en fórmulas) y `Léeme`.
 - Si el archivo se guardó con Excel y tiene gráficos, se actualiza con Excel mediante `xlwings`; si
   `xlwings` no está, se actualiza con openpyxl (conserva los gráficos, pero puede simplificar parte de
   su formato) y deja un respaldo en `Outputs/respaldo/`.

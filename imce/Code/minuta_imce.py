@@ -90,6 +90,7 @@ class Minuta:
         self.m = di.cargar()
         self.sa = di.desestacionalizar(self.m)
         self.comp = di.compuestos(self.sa)
+        self.act = di.cargar_actividad()   # Imacec y ocupados (BDE); None si no están
         self.prom = {}   # nombre -> (serie promedio, nota de formato_graficos)
         for nombre, (cols, origen) in PROMEDIOS.items():
             base = (self.sa if origen == "SA" else self.m)[cols]
@@ -174,7 +175,7 @@ class Minuta:
         return s[s.index >= desde].rename(etiqueta).to_frame(), nota
 
     def vineta(self, nombre, df):
-        """'Nombre: comercio 60,4 (+2,0 p.), ...; todos por sobre agosto.' con el dato del mes de cada serie."""
+        """'Nombre: comercio 60,4 (+2,0 p. m/m), ...; todos por sobre agosto.' con el dato del mes de cada serie."""
         datos = [(c, df[c].get(self.t, np.nan), df[c].get(self.t, np.nan) - df[c].get(self.t - pd.DateOffset(months=1), np.nan))
                  for c in df.columns]
         datos = [(c, v, d) for c, v, d in datos if not pd.isna(v)]
@@ -183,9 +184,9 @@ class Minuta:
         pos = lambda d: ("por sobre" if d > 0.05 else "por debajo de" if d < -0.05 else "igual a")  # noqa: E731
         if len(datos) == 1:
             _, v, d = datos[0]
-            return f"{nombre}: {num(v)} puntos en {self.mes}, {pos(d)} {self.mes_ant} ({signo(d)} p.)."
+            return f"{nombre}: {num(v)} puntos en {self.mes}, {pos(d)} {self.mes_ant} ({signo(d)} p. m/m)."
         minus = lambda c: c if c[:2].isupper() else c[0].lower() + c[1:]  # noqa: E731 - "IMCE" no cambia
-        partes = [f"{minus(c)} {num(v)} ({signo(d)} p.)" for c, v, d in datos]
+        partes = [f"{minus(c)} {num(v)} ({signo(d)} p. m/m)" for c, v, d in datos]
         texto = f"{nombre} en {self.mes}: " + ", ".join(partes[:-1]) + " y " + partes[-1]
         grupos = {}
         for c, v, d in datos:
@@ -384,22 +385,30 @@ class Minuta:
                                                     ("ind_empleo", "Industria")], desde="2011-01-01"),
               titulo="Expectativas de empleo por sector", hoja="Empleo", meses_entre_etiquetas=12, nota=NOTA_50)])
 
-        self.lamina_graficos("Expectativas de empleo: promedio de los sectores", [
-            gp("Empleo", "Expectativas de empleo (promedio)", "Promedio empleo", NOTA_50, meses_entre_etiquetas=12)])
+        empleo = [gp("Empleo", "Expectativas de empleo (promedio)", "Promedio empleo", NOTA_50)]
+        comparacion = self.empleo_vs_ocupados()
+        if comparacion:
+            empleo.append(comparacion)
+        self.lamina_graficos("Expectativas de empleo: promedio de los sectores" if not comparacion
+                             else "Expectativas de empleo: promedio de los sectores y empleo (INE)", empleo)
 
         self.lamina_graficos("Situación actual de inventarios y demanda", [
             g("Inventarios", self.serie([("com_inventarios", "Comercio"), ("ind_inventarios", "Industria")],
                                         desde="2011-01-01"),
-              titulo="Situación actual de inventarios", hoja="Inventarios"),
+              titulo="Situación actual de inventarios", hoja="Inventarios", y_min=20, y_max=80),
             g("Demanda (desest.)", self.serie([("com_demanda", "Comercio"), ("ind_demanda", "Industria"),
                                                ("con_demanda", "Construcción")], sa=True, desde="2011-01-01"),
               titulo="Situación actual de la demanda", hoja="Demanda SA", unidad="(Índice, desestacionalizado)",
-              nota=di.NOTA_SA)])
+              nota=di.NOTA_SA + " Eje de 20 a 80: en 2020 la demanda de construcción e industria queda bajo la escala.",
+              y_min=20, y_max=80)])
 
         self.lamina_graficos("Situación actual de inventarios y demanda: promedio de los sectores", [
-            gp("Inventarios", "Inventarios (promedio)", "Promedio inventarios"),
-            gp("Demanda (desest.)", "Demanda (promedio, desest.)", "Promedio demanda SA", di.NOTA_SA,
-               unidad="(Índice, desestacionalizado)")])
+            gp("Inventarios", "Inventarios (promedio)", "Promedio inventarios", y_min=20, y_max=80),
+            gp("Demanda (desest.)", "Demanda (promedio, desest.)", "Promedio demanda SA",
+               di.NOTA_SA + " Eje de 20 a 80: en 2020 queda bajo la escala.",
+               unidad="(Índice, desestacionalizado)", y_min=20, y_max=80)])
+
+        self.capacidad()
 
         self.lamina_graficos("Expectativas de inversión, ventas y producción", [
             g("Expectativas de inversión", self.serie([("com_inversion", "Comercio"), ("ind_inversion", "Industria")]),
@@ -409,12 +418,138 @@ class Minuta:
               titulo="Expectativas de ventas y producción", hoja="Ventas y produccion SA",
               unidad="(Índice, desestacionalizado)", nota=di.NOTA_SA)])
 
+        self.correlacion_imacec()
+
+    # ---- comparaciones con el INE y el Imacec
+    def empleo_vs_ocupados(self):
+        """Gráfico: expectativas de empleo (promedio) y ocupados del INE (var. % a/a, eje derecho)."""
+        if self.act is None or "ocupados" not in self.act or self.act["ocupados"].dropna().empty:
+            print("  ⚠️ Sin ocupados del INE: se omite la comparación con el empleo.")
+            return None
+        exp, _ = self.promedio("Empleo", desde="2011-01-01")
+        exp = exp.iloc[:, 0].rename("Expectativas de empleo (promedio)")
+        ocu = self.act["ocupados"].dropna()
+        ocu_aa = (100 * (ocu / ocu.shift(12) - 1)).rename("Ocupados INE, var. % a/a (der.)")
+        df = pd.concat([exp, ocu_aa[ocu_aa.index >= "2011-01-01"]], axis=1, sort=True).dropna(how="all")
+        sin_covid = lambda s: s[(s.index >= "2010-01-01") & ~s.index.year.isin([2020, 2021])]  # noqa: E731
+        corrs = {L: _corr(sin_covid(self.prom["Empleo"][0].shift(L)), sin_covid(ocu_aa)) for L in range(0, 13)}
+        mejor = max(corrs, key=lambda L: abs(corrs[L]) if not pd.isna(corrs[L]) else -1)
+        t_ocu = ocu_aa.dropna().index.max()
+        vineta = (f"Ocupados (INE): {signo(ocu_aa[t_ocu])}% a/a en el trimestre móvil terminado en "
+                  f"{MESES[t_ocu.month - 1]}. Correlación con las expectativas de empleo: {num(corrs[0], 2)}"
+                  + (f" (máxima con {mejor} {'mes' if mejor == 1 else 'meses'} de adelanto: {num(corrs[mejor], 2)})"
+                     if mejor else "") + "; desde 2010, sin 2020-21.")
+        normal = ocu_aa[(ocu_aa.index >= "2011-01-01") & ~ocu_aa.index.year.isin([2020, 2021])]
+        y2_min = 2 * math.floor(min(normal.min(), 0) / 2)
+        y2_max = 2 * math.ceil(normal.max() / 2)
+        y_min, y_max = _limites(df.iloc[:, [0]])
+        return dict(df=df, vineta=vineta, titulo="Expectativas de empleo y ocupados (INE)", hoja="Empleo vs ocupados",
+                    unidad="(Índice)", unidad_derecha="(Var. % a/a)", eje_derecho=[df.columns[1]],
+                    y_min=y_min, y_max=y_max, y2_min=y2_min, y2_max=y2_max, y2_paso=2, meses_entre_etiquetas=24,
+                    nota="Ocupados: INE (vía BDE del BCCh), trimestre móvil. Eje derecho acotado: en 2020-21 la "
+                         "variación queda fuera de la escala. " + NOTA_50)
+
+    def capacidad(self):
+        """Uso de capacidad de la industria (% de la capacidad), con su promedio histórico."""
+        s = self.m["ind_capacidad"].dropna()
+        if s.empty:
+            return
+        prom = s.mean()
+        df = pd.DataFrame({"Uso de capacidad": s, f"Promedio desde {s.index.min().year}": prom})
+        df = df[df.index >= "2011-01-01"]
+        v, d = s.get(self.t, np.nan), s.get(self.t, np.nan) - s.get(self.t - pd.DateOffset(months=1), np.nan)
+        pos = "por sobre" if d > 0.05 else "por debajo de" if d < -0.05 else "igual a"
+        vineta = (f"Uso de capacidad de la industria: {num(v)}% en {self.mes}, {pos} {self.mes_ant} "
+                  f"({signo(d)} p. m/m) y {'sobre' if v > prom else 'bajo'} su promedio histórico ({num(prom)}%).")
+        lo, hi = 5 * math.floor(df.min().min() / 5), 5 * math.ceil(df.max().max() / 5)
+        self.lamina_graficos("Uso de capacidad de la industria", [
+            dict(df=df, vineta=vineta, titulo="Uso de capacidad instalada de la industria", hoja="Uso de capacidad",
+                 unidad="(% de la capacidad)", y_min=lo, y_max=hi, y_paso=5, linea_ref=None,
+                 meses_entre_etiquetas=12, nota="Pregunta de situación actual del IMCE industria (nivel, no índice "
+                                                "de difusión). Promedio de toda la serie.")])
+
+    def correlaciones(self, desde="2010-01-01"):
+        """Correlación de cada indicador del IMCE con el Imacec y el Imacec no minero (var. % a/a del trimestre
+        móvil), desde 'desde' y sin 2020-21; y el adelanto (0 a 6 meses) con mayor correlación con el Imacec."""
+        y = {}
+        for k, nombre in (("imacec", "Imacec"), ("imacec_no_minero", "Imacec no minero")):
+            if self.act is not None and k in self.act and not self.act[k].dropna().empty:
+                s = self.act[k].rolling(3).mean()
+                y[nombre] = 100 * (s / s.shift(12) - 1)
+        if not y:
+            return None, None
+        x = {}
+        for k, n in (("total", "IMCE total"), ("sin_mineria", "IMCE sin minería"), ("comercio", "IMCE comercio"),
+                     ("construccion", "IMCE construcción"), ("industria", "IMCE industria"), ("mineria", "IMCE minería")):
+            x[n] = self.m[k]
+        for k, _, n in di.SERIES[6:]:
+            if "inflacion" in k or self.m[k].dropna().empty:
+                continue
+            x[_etiqueta(n) + (" (desest.)" if k in self.sa else "")] = self.sa[k] if k in self.sa else self.m[k]
+        for k, (_, tot) in self.comp.items():
+            x[f"{di.NOMBRES_COMPUESTOS[k]} ({k})"] = tot
+        for nombre in PROMEDIOS:
+            x[f"Promedio sectores: {nombre.lower()}"] = self.prom[nombre][0]
+        filtro = lambda s: s[(s.index >= desde) & ~s.index.year.isin([2020, 2021])]  # noqa: E731
+        ref = next(iter(y.values()))
+        filas = []
+        for n, s in x.items():
+            fila = {"Indicador": n}
+            for yn, ys in y.items():
+                fila[yn] = _corr(filtro(s), filtro(ys))
+            cs = {L: _corr(filtro(s.shift(L)), filtro(ref)) for L in range(0, 7)}
+            fila["Adelanto (meses)"] = max(cs, key=lambda L: abs(cs[L]) if not pd.isna(cs[L]) else -1)
+            filas.append(fila)
+        tabla = pd.DataFrame(filas).set_index("Indicador")
+        tabla = tabla.reindex(tabla[next(iter(y))].abs().sort_values(ascending=False).index)
+        return tabla, y
+
+    def correlacion_imacec(self):
+        tabla, y = self.correlaciones()
+        if tabla is None:
+            print("  ⚠️ Sin Imacec: se omite la lámina de correlaciones.")
+            return
+        lam = self.lamina("IMCE e Imacec: correlaciones")
+        ref = next(iter(y))
+        mejor = tabla.index[0]
+        total = tabla.loc["IMCE total", ref]
+        adel = tabla["Adelanto (meses)"].head(10)
+        vinetas = [
+            f"El indicador más correlacionado con el {ref} (var. % a/a, trimestre móvil) es {mejor}: "
+            f"{num(tabla.loc[mejor, ref], 2)}" + (f" ({num(tabla.loc[mejor, 'Imacec no minero'], 2)} con el no minero)"
+                                                    if "Imacec no minero" in tabla else "")
+            + f"; el IMCE total, {num(total, 2)}. Período: 2010 en adelante, sin 2020-21.",
+            "La relación es coincidente: " + ("adelantar el IMCE no mejora la correlación de los diez más altos."
+                                              if (adel == 0).all() else
+                                              f"en {int((adel > 0).sum())} de los diez más altos la correlación mejora "
+                                              f"levemente con {int(adel[adel > 0].min())} a {int(adel.max())} "
+                                              f"{'mes' if adel.max() == 1 else 'meses'} de adelanto."),
+        ]
+        self.vinetas(lam, vinetas, Cm(1.3), Cm(2.4), Cm(31), Cm(2.4), tam=12)
+        top = tabla.head(10).copy()
+        _tabla_pptx(lam, top, Cm(1.3), Cm(5.4), Cm(15.2), [Cm(8.2), Cm(2.0), Cm(2.5), Cm(2.5)])
+        fg.pie(lam, Cm(1.3), Cm(15.3), Cm(15.2), [FUENTE, "Banco Central de Chile"],
+               "Coeficiente de correlación de Pearson con la variación a/a del trimestre móvil del Imacec; "
+               "adelanto: meses en que el indicador adelantado tiene la mayor correlación con el Imacec.", h=Cm(1.6))
+        self.datos[f"{self.n:02d} Correlaciones Imacec"] = top
+        serie = _serie_indicador(self, mejor)
+        df = pd.concat([serie.rename(mejor), y[ref].rename(f"{ref}, var. % a/a (der.)")], axis=1, sort=True)
+        df = df[df.index >= "2011-01-01"].dropna(how="all")
+        normal = df.iloc[:, 1][~df.index.year.isin([2020, 2021])]
+        y_min, y_max = _limites(df.iloc[:, [0]])
+        self.grafico(lam, df, DOS[1], ANCHO_DOS, "Mejor indicador vs Imacec", y=Cm(5.9), alto=Cm(9.1),
+                     titulo=f"{mejor} y {ref}", unidad="(Índice)", unidad_derecha="(Var. % a/a)",
+                     posicion_unidad="arriba", eje_derecho=[df.columns[1]], y_min=y_min, y_max=y_max, y_paso=10,
+                     y2_min=2 * math.floor(min(normal.min(), 0) / 2), y2_max=2 * math.ceil(normal.max() / 2),
+                     y2_paso=2, meses_entre_etiquetas=24, formato_fecha="yyyy", tam=10, etiqueta_ultimo=False,
+                     nota="Imacec: var. % a/a del trimestre móvil. Eje derecho acotado: 2020-21 fuera de escala.")
+
     def compuestos(self):
         nombres = di.NOMBRES_COMPUESTOS
         pesos = ", ".join(f"{s.lower()} {num(100 * p, 0)}%" for s, p in di.PESOS.items())
         nota = ("Columnas: contribución de cada sector. Basado en Chanut, Marcel y Medel (2018): promedio de "
                 "índices de difusión desestacionalizados (STL) menos 50 de cada sector, ponderado por su "
-                f"participación en el PIB 2018 ({pesos}).")
+                f"participación en el PIB {di.ANIO_PESOS} ({pesos}; comercio sin restaurantes y hoteles).")
         for par, titulo in ((("OCSI", "PCSI"), "Índices compuestos: situación actual"),
                             (("CFEI", "OFEI"), "Índices compuestos: expectativas")):
             graficos = []
@@ -425,7 +560,7 @@ class Minuta:
                 motor = dc.idxmax() if d > 0 else dc.idxmin()
                 pos = "por sobre" if d > 0.05 else "por debajo de" if d < -0.05 else "igual a"
                 vineta = (f"{nombres[k]} ({k}): {num(tot[self.t])} en {self.mes}, {pos} {self.mes_ant} "
-                          f"({signo(d)} p.), principalmente por {motor.lower()}.")
+                          f"({signo(d)} p. m/m), principalmente por {motor.lower()}.")
                 df = pd.concat([tot.rename(f"IMCE {k}"), c[di.SECTORES]], axis=1)
                 df = df[df.index >= "2018-09-01"].dropna(how="all")
                 y_min, y_max, paso = _limites_apilado(df)
@@ -508,6 +643,74 @@ def _limites(df, paso=10, piso=0, techo=80):
     if techo is not None:
         hi = max(hi, techo)
     return paso * math.floor(lo / paso), paso * math.ceil(hi / paso)
+
+
+def _corr(a, b):
+    d = pd.concat([a, b], axis=1, sort=True).dropna()
+    return d.iloc[:, 0].corr(d.iloc[:, 1]) if len(d) > 24 else np.nan
+
+
+def _etiqueta(nombre_excel):
+    """'IND_Situacion actual - Demanda' -> 'Industria: demanda'; 'IND_Expectativas - Producción' ->
+    'Industria: expectativas de producción'."""
+    sector, _, resto = nombre_excel.partition("_")
+    sector = {"IND": "Industria", "COM": "Comercio", "CONS": "Construcción"}.get(sector, sector)
+    tipo, _, item = (p.strip() for p in resto.partition("-"))
+    item = item[0].lower() + item[1:]
+    return f"{sector}: {item}" if tipo.lower().startswith("situacion") else f"{sector}: expectativas de {item}"
+
+
+def _serie_indicador(minuta, etiqueta):
+    """Serie del indicador con la etiqueta de la tabla de correlaciones."""
+    m = minuta
+    agregados = {"IMCE total": "total", "IMCE sin minería": "sin_mineria", "IMCE comercio": "comercio",
+                 "IMCE construcción": "construccion", "IMCE industria": "industria", "IMCE minería": "mineria"}
+    if etiqueta in agregados:
+        return m.m[agregados[etiqueta]]
+    for k, _, n in di.SERIES[6:]:   # las 6 primeras son los agregados
+        if etiqueta in (_etiqueta(n), _etiqueta(n) + " (desest.)"):
+            return m.sa[k] if k in m.sa else m.m[k]
+    for k, (_, tot) in m.comp.items():
+        if etiqueta == f"{di.NOMBRES_COMPUESTOS[k]} ({k})":
+            return tot
+    for nombre in PROMEDIOS:
+        if etiqueta == f"Promedio sectores: {nombre.lower()}":
+            return m.prom[nombre][0]
+    raise KeyError(etiqueta)
+
+
+def _tabla_pptx(lam, df, x, y, w, anchos, tam=10):
+    """Tabla nativa (editable) de PowerPoint: encabezado rojo Santander, correlaciones con 2 decimales."""
+    from pptx.enum.text import PP_ALIGN
+    filas, cols = len(df) + 1, len(df.columns) + 1
+    forma = lam.shapes.add_table(filas, cols, x, y, w, Cm(0.62) * filas)
+    t = forma.table
+    for j, a in enumerate(anchos[:cols]):
+        t.columns[j].width = a
+    encabezado = [df.index.name or ""] + list(df.columns)
+    for i in range(filas):
+        for j in range(cols):
+            c = t.cell(i, j)
+            if i == 0:
+                texto = str(encabezado[j])
+            elif j == 0:
+                texto = str(df.index[i - 1])
+            else:
+                v = df.iloc[i - 1, j - 1]
+                texto = str(int(v)) if df.columns[j - 1].startswith("Adelanto") else num(v, 2)
+            c.text = texto
+            c.margin_top = c.margin_bottom = Cm(0.05)
+            par = c.text_frame.paragraphs[0]
+            par.alignment = PP_ALIGN.LEFT if j == 0 else PP_ALIGN.CENTER
+            f = par.runs[0].font
+            f.size = Pt(tam)
+            f.name = fg.tipografia("fuente")
+            f.bold = i == 0
+            f.color.rgb = fg._rgb(255, 255, 255) if i == 0 else fg._rgb(*fg.GRIS_TEXTO)
+            c.fill.solid()
+            fondo = fg.PALETA[0] if i == 0 else (255, 255, 255) if i % 2 else (242, 242, 242)
+            c.fill.fore_color.rgb = fg._rgb(*fondo)
+    return forma
 
 
 def _limites_apilado(df):

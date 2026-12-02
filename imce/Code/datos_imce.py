@@ -48,6 +48,7 @@ PROYECTO = CODE.parent
 INPUTS = PROYECTO / "Inputs"
 OUT = PROYECTO / "Outputs"
 CSV = INPUTS / "imce.csv"
+CSV_ACTIVIDAD = INPUTS / "imacec_ocupados.csv"   # Imacec y ocupados (BDE del BCCh)
 HACIENDA = INPUTS / "hacienda_imce_sa.csv"
 EXCEL = OUT / "Base_IMCE.xlsx"                 # salida: siempre Base_<proyecto>.xlsx
 PLANTILLA = INPUTS / "Base_IMCE_plantilla.xlsx"  # formato de la planilla (hojas IMCE y Grafs)
@@ -184,23 +185,45 @@ NOMBRE = {k: n for k, _, n in SERIES}
 ALIAS_EXCEL = {"IND_Indice de difusión sectorial": "industria", "COM_Indice de difusión sectorial": "comercio",
                "CONS_Indice de difusión sectorial": "construccion"}
 
+# Actividad y empleo (BDE del BCCh): para comparar con el IMCE
+ACTIVIDAD = {   # clave -> (código BDE, nombre)
+    "imacec": ("F032.IMC.IND.Z.Z.EP18.Z.Z.0.M", "Imacec (índice 2018=100)"),
+    "imacec_no_minero": ("F032.IMC.IND.Z.Z.EP18.N03.Z.0.M", "Imacec no minero (índice 2018=100)"),
+    "ocupados": ("F049.OCU.PMT.INE9.01.M", "Ocupados, INE (miles de personas, trimestre móvil)"),
+}
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Índices compuestos: fórmulas de la planilla de Coordinación Macroeconómica (Hacienda, IMCE.xlsx,
 # hoja «Indicadores (SA)»), sobre índices de difusión desestacionalizados y centrados en 50.
 # Cada sector: [(serie, signo)] -> promedio de signo * (serie - 50).
-# Pesos: participación de cada actividad en el PIB 2018 (BCCh, cuentas nacionales referencia 2018,
-# % del PIB nominal), normalizada a 100 entre los tres sectores. Comercio es solo «Comercio»: el IMCE
-# comercio no encuesta restaurantes ni hoteles. La planilla de Hacienda usaba «Comercio, restaurantes y
-# hoteles» (11,4%), lo que sobreponderaba comercio (41,4% en vez de 36,4%).
+# Pesos: participación de cada actividad en el PIB del año ANIO_PESOS (BCCh, cuentas nacionales
+# referencia 2018, % del PIB nominal, cuadro «Participación por clase de actividad económica»),
+# normalizada a 100 entre los tres sectores. Comercio es solo «Comercio»: el IMCE comercio no encuesta
+# restaurantes ni hoteles (la planilla de Hacienda usaba «Comercio, restaurantes y hoteles»).
+# Para usar otro año, cambiar ANIO_PESOS (o agregar el año a PIB_PARTICIPACION).
 # ─────────────────────────────────────────────────────────────────────────────
 
-PIB_2018 = {"Comercio": 9.2, "Construcción": 6.5, "Industria": 9.6}   # % del PIB 2018
-PESOS = {s: v / sum(PIB_2018.values()) for s, v in PIB_2018.items()}
-PESOS_HACIENDA = {"Comercio": 0.4142243648672061, "Construcción": 0.2357331330488559,
-                  "Industria": 0.3500425020839379}   # pesos anteriores (para actualizar la hoja Pesos)
-FUENTE_PESOS = ("Participación en el PIB 2018 (BCCh, cuentas nacionales referencia 2018): comercio 9,2%, "
-                "construcción 6,5% e industria 9,6%, normalizada entre los tres sectores. Comercio sin "
-                "restaurantes y hoteles (el IMCE comercio no los encuesta).")
+PIB_PARTICIPACION = {   # % del PIB nominal: (comercio, construcción, industria manufacturera)
+    2018: (9.2, 6.5, 9.6), 2019: (9.0, 6.8, 9.0), 2020: (9.0, 6.0, 9.0), 2021: (9.9, 5.8, 8.6),
+    2022: (9.1, 5.9, 9.5), 2023: (9.2, 6.1, 9.6), 2024: (8.3, 6.0, 9.4), 2025: (7.8, 6.0, 9.0)}
+ANIO_PESOS = 2025
+
+
+def _pesos(anio):
+    v = dict(zip(["Comercio", "Construcción", "Industria"], PIB_PARTICIPACION[anio]))
+    return {s: x / sum(v.values()) for s, x in v.items()}
+
+
+PESOS = _pesos(ANIO_PESOS)
+# pesos que usaron versiones anteriores del script: si la hoja Pesos sigue con ellos, se actualiza sola
+PESOS_ANTERIORES = [{"Comercio": 0.4142243648672061, "Construcción": 0.2357331330488559,
+                     "Industria": 0.3500425020839379},   # Hacienda (comercio con restaurantes y hoteles)
+                    _pesos(2018)]
+_c, _k, _i = PIB_PARTICIPACION[ANIO_PESOS]
+FUENTE_PESOS = (f"Participación en el PIB {ANIO_PESOS} (BCCh, cuentas nacionales referencia 2018): comercio "
+                f"{_c:.1f}%, construcción {_k:.1f}% e industria {_i:.1f}%".replace(".", ",")
+                + ", normalizada entre los tres sectores. Comercio sin restaurantes y hoteles (el IMCE comercio "
+                  "no los encuesta).")
 SECTORES = list(PESOS)
 DEFINICION = {
     # Expectativas futuras del país: situación económica global del país
@@ -299,12 +322,42 @@ def descargar() -> pd.DataFrame:
     return m
 
 
+def descargar_actividad():
+    """Imacec y ocupados desde la BDE del BCCh a Inputs/imacec_ocupados.csv (si una serie falla, se
+    conserva la que había)."""
+    anterior = pd.read_csv(CSV_ACTIVIDAD, index_col=0, parse_dates=True) if CSV_ACTIVIDAD.is_file() else pd.DataFrame()
+    cols = {}
+    for k, (codigo, _) in ACTIVIDAD.items():
+        try:
+            s = fg.bde([codigo], nombres=[k], desde="2003-01-01").iloc[:, 0]
+            s.index = s.index.to_period("M").to_timestamp()
+            cols[k] = s
+        except Exception as e:  # noqa: BLE001
+            print(f"  ⚠️ {k} ({codigo}): {e}")
+            if k in anterior:
+                cols[k] = anterior[k]
+    if not cols:
+        return None
+    a = pd.DataFrame(cols).sort_index()
+    a.index.name = "fecha"
+    a.to_csv(CSV_ACTIVIDAD)
+    print(f"  ✅ {CSV_ACTIVIDAD.name}: " + ", ".join(f"{k} a {a[k].dropna().index.max():%Y-%m}" for k in a))
+    return a
+
+
+def cargar_actividad():
+    """Imacec y ocupados (Inputs/imacec_ocupados.csv) o None si no están."""
+    if not CSV_ACTIVIDAD.is_file():
+        return None
+    return pd.read_csv(CSV_ACTIVIDAD, index_col=0, parse_dates=True).asfreq("MS")
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Excel de bases (Outputs/Base_IMCE.xlsx)
 # ─────────────────────────────────────────────────────────────────────────────
 
 FILA_CODIGO, FILA_TITULOS, FILA_DATOS = 2, 3, 4     # misma estructura que la planilla IMCE.xlsx
-HOJAS_DEL_SCRIPT = ["Léeme", "SA", "Pesos", "Compuestos", "Promedios"]   # hojas que agrega el script
+HOJAS_DEL_SCRIPT = ["Léeme", "SA", "Pesos", "Compuestos", "Promedios", "Imacec y empleo"]   # hojas que agrega el script
 # índices promedio (simple) de comercio, construcción e industria: (nombre de columna, series, hoja de origen)
 PROMEDIOS = [("Precios", ["com_precios", "con_precios", "ind_precios"], "IMCE"),
              ("Costos", ["com_costos", "con_costos", "ind_costos"], "IMCE"),
@@ -640,19 +693,20 @@ def _hojas_calculo(libro, sa, filas_imce, cols_imce):
     col_sa = {k: _letra(j + 1) for j, t in enumerate(v_hoja[FILA_TITULOS - 1]) if t is not None
               for k in ITEMS_SA if _norm(t) == _norm(NOMBRE[k])}
 
-    # Pesos: solo si no existe (si se editan los pesos en Excel, se respetan)
-    # Pesos: se crean una vez y se respetan si se editan; solo se reemplazan los pesos anteriores de
-    # Hacienda (comercio con restaurantes y hoteles) si siguen tal cual
+    # Pesos: se crean una vez y se respetan si se editan; solo se reemplazan los pesos de versiones
+    # anteriores del script (Hacienda o PIB 2018) si siguen tal cual
     actuales = None
     if "Pesos" in libro.hojas():
         vp = libro.valores("Pesos")
         actuales = [vp[i][1] if len(vp) > i and len(vp[i]) > 1 else None for i in range(1, 1 + len(SECTORES))]
-    anteriores = [PESOS_HACIENDA[s] for s in SECTORES]
-    if actuales is None or all(isinstance(a, (int, float)) and abs(a - b) < 1e-9 for a, b in zip(actuales, anteriores)):
-        libro.escribir("Pesos", 1, 1, [["Sector", "Peso (PIB nominal 2018, normalizado)", "Fuente"]] +
+    def iguales(pesos):
+        return all(isinstance(a, (int, float)) and abs(a - pesos[s]) < 1e-9 for a, s in zip(actuales, SECTORES))
+
+    if actuales is None or any(iguales(p) for p in PESOS_ANTERIORES):
+        libro.escribir("Pesos", 1, 1, [["Sector", f"Peso (PIB nominal {ANIO_PESOS}, normalizado)", "Fuente"]] +
                        [[s, p, FUENTE_PESOS if i == 0 else None] for i, (s, p) in enumerate(PESOS.items())])
         if actuales is not None:
-            print("  ⚖️ Hoja Pesos: reemplacé los pesos de Hacienda por los del PIB 2018 sin restaurantes y hoteles")
+            print(f"  ⚖️ Hoja Pesos: actualicé los pesos al PIB {ANIO_PESOS}")
     celda_peso = {s: f"Pesos!$B${2 + i}" for i, s in enumerate(SECTORES)}
 
     # Compuestos: fórmulas sobre SA y Pesos (se recalculan al abrir en Excel)
@@ -698,6 +752,30 @@ def _hojas_calculo(libro, sa, filas_imce, cols_imce):
            sorted(filas_imce), v_prom, formulas=True)
 
 
+def _hoja_actividad(libro, act):
+    """Hoja 'Imacec y empleo': niveles del BDE y variación a/a con fórmulas (sin sobrescribir la hoja)."""
+    if act is None or act.empty:
+        return
+    act = act.dropna(how="all")
+    niveles = [ACTIVIDAD[k][1] for k in ACTIVIDAD if k in act]
+    variaciones = [f"{n.split(' (')[0]} (var. % a/a)" for n in niveles]
+    clave = {ACTIVIDAD[k][1]: k for k in ACTIVIDAD}
+
+    def valor(d, r, nombre, letra):
+        if nombre in clave:
+            x = act.at[d, clave[nombre]] if d in act.index else float("nan")
+            return None if pd.isna(x) else float(x)
+        base = niveles[variaciones.index(nombre)]
+        if r - 12 < FILA_DATOS:
+            return None
+        L = letra(base)
+        return f'=IF(AND(ISNUMBER({L}{r}),ISNUMBER({L}{r - 12})),({L}{r}/{L}{r - 12}-1)*100,"")'
+
+    _tabla(libro, "Imacec y empleo", "Imacec y ocupados (BDE del Banco Central de Chile) para comparar con el IMCE",
+           [ACTIVIDAD[k][0] for k in ACTIVIDAD if k in act] + [""] * len(variaciones), niveles + variaciones,
+           list(act.index), valor, formulas=True)
+
+
 def _leeme(libro, m):
     ult = m["total"].dropna().index.max()
     lineas = [
@@ -711,6 +789,7 @@ def _leeme(libro, m):
         ["Pesos", "Pesos sectoriales (PIB 2018, comercio sin restaurantes y hoteles) de los índices compuestos. Se crea una vez; si los cambias, se respetan."],
         ["Compuestos", "CFEI, OCSI, OFEI y PCSI con fórmulas de Excel sobre SA y Pesos."],
         ["Promedios", "Promedio simple de los sectores: precios, costos, demanda, salarios, empleo e inventarios (fórmulas)."],
+        ["Imacec y empleo", "Imacec, Imacec no minero y ocupados (INE) desde la BDE, con su variación a/a (fórmulas)."],
         [""],
         ["El archivo nunca se sobrescribe: en cada hoja el script solo escribe sus columnas (por nombre, en la fila 3) "
          "y agrega los meses nuevos al final. Columnas, fórmulas, hojas y gráficos propios se conservan."],
@@ -721,7 +800,7 @@ def _leeme(libro, m):
     libro.ancho("Léeme", 2, 110)
 
 
-def actualizar_excel(m, sa):
+def actualizar_excel(m, sa, act=None):
     OUT.mkdir(exist_ok=True)
     ruta = encontrar_excel()
     if ruta is None:
@@ -735,6 +814,7 @@ def actualizar_excel(m, sa):
     try:
         n, nuevas, ultima, filas_imce, cols_imce = _actualizar_hoja_imce(libro, m)
         _hojas_calculo(libro, sa, filas_imce, cols_imce)
+        _hoja_actividad(libro, act)
         _leeme(libro, m)
         try:
             libro.guardar()
@@ -768,9 +848,12 @@ def main(argv=None):
     a = ap.parse_args(argv)
     print("=" * 60 + "\n  Minuta IMCE: datos\n" + "=" * 60)
     m = cargar() if a.sin_descarga else descargar()
+    act = cargar_actividad() if a.sin_descarga else descargar_actividad()
+    if act is None:
+        print(f"  ⚠️ Sin Imacec ni ocupados ({CSV_ACTIVIDAD.name}): la minuta omite las láminas que los usan.")
     sa = desestacionalizar(m)
     validar_hacienda(compuestos(sa))
-    actualizar_excel(m, sa)
+    actualizar_excel(m, sa, act)
 
 
 if __name__ == "__main__":
