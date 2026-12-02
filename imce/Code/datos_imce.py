@@ -365,7 +365,8 @@ PROMEDIOS = [("Precios", ["com_precios", "con_precios", "ind_precios"], "IMCE"),
              ("Demanda (desest.)", ["com_demanda", "con_demanda", "ind_demanda"], "SA"),
              ("Salarios", ["con_salarios", "ind_salarios"], "IMCE"),   # comercio no informa salarios
              ("Empleo", ["com_empleo", "con_empleo", "ind_empleo"], "IMCE"),
-             ("Inventarios", ["com_inventarios", "ind_inventarios"], "IMCE")]   # construcción no informa
+             ("Inventarios", ["com_inventarios", "ind_inventarios"], "IMCE"),   # construcción no informa
+             ("Inversión", ["com_inversion", "ind_inversion"], "IMCE")]         # construcción no informa
 
 
 def _norm(s):
@@ -788,7 +789,7 @@ def _leeme(libro, m):
         ["SA", "Series desestacionalizadas con STL (las que usan los índices compuestos)."],
         ["Pesos", "Pesos sectoriales (PIB 2018, comercio sin restaurantes y hoteles) de los índices compuestos. Se crea una vez; si los cambias, se respetan."],
         ["Compuestos", "CFEI, OCSI, OFEI y PCSI con fórmulas de Excel sobre SA y Pesos."],
-        ["Promedios", "Promedio simple de los sectores: precios, costos, demanda, salarios, empleo e inventarios (fórmulas)."],
+        ["Promedios", "Promedio simple de los sectores: precios, costos, demanda, salarios, empleo, inventarios e inversión (fórmulas)."],
         ["Imacec y empleo", "Imacec, Imacec no minero y ocupados (INE) desde la BDE, con su variación a/a (fórmulas)."],
         [""],
         ["El archivo nunca se sobrescribe: en cada hoja el script solo escribe sus columnas (por nombre, en la fila 3) "

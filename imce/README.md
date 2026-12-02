@@ -23,17 +23,17 @@ de las líneas:
 
 | Lámina | Gráficos |
 |---|---|
-| 6 | IMCE total y sin minería |
+| 6 | IMCE total y sin minería (eje de 20 a 80) |
 | 7 | IMCE por sectores (comercio, industria y construcción) |
 | 8 | Expectativas de salarios, costos y precios por sector |
-| 9 | Promedio simple de los sectores: salarios (construcción e industria), costos y precios |
+| 9 | Promedio simple de los sectores: salarios (construcción e industria), costos y precios (eje de 20 a 80) |
 | 10 | Expectativas de empleo por sector |
 | 11 | Promedio de expectativas de empleo y su comparación con los ocupados del INE (var. % a/a, eje derecho), con la correlación en la viñeta |
-| 12 | Situación actual de inventarios y demanda (desest.) por sector (eje de 20 a 80) |
-| 13 | Promedio de inventarios (comercio e industria) y de demanda (desest.) (eje de 20 a 80) |
+| 12 | Situación actual de inventarios (eje de 20 a 80) y demanda (desest., eje de 0 a 100) por sector |
+| 13 | Promedio de inventarios (comercio e industria; eje de 20 a 80) y de demanda (desest.; eje de 0 a 100) |
 | 14 | Uso de capacidad de la industria (% de la capacidad) con su promedio histórico |
 | 15 | Expectativas de inversión, ventas y producción |
-| 16 | IMCE e Imacec: tabla con los diez indicadores más correlacionados con el Imacec (var. % a/a del trimestre móvil, desde 2010 sin 2020-21) y gráfico del más correlacionado |
+| 16 | Expectativas de inversión vs demanda (promedios de los sectores, desde 2017) y el indicador del IMCE más correlacionado con el Imacec (var. % a/a del trimestre móvil, desde 2010 sin 2020-21); la tabla completa de correlaciones queda en el `_datos.xlsx` |
 | 17 y 18 | Índices compuestos OCSI/PCSI y CFEI/OFEI con contribuciones por sector |
 
 Imacec (`F032.IMC.IND.Z.Z.EP18.Z.Z.0.M` y no minero `...EP18.N03...`) y ocupados del INE
@@ -58,7 +58,7 @@ industria 46,2%.
 - Hojas que agrega: `SA` (desestacionalizadas con STL), `Pesos` (se crea una vez; si cambias los
   pesos, se respetan; los pesos de versiones anteriores del script se actualizan solos), `Compuestos` (OCSI/PCSI/CFEI/OFEI con fórmulas sobre `SA` y `Pesos`),
   `Promedios` (promedio simple de los sectores de precios, costos, demanda, demanda desestacionalizada,
-  salarios, empleo e inventarios, con fórmulas `=AVERAGE(...)` sobre `IMCE` y `SA`), `Imacec y empleo`
+  salarios, empleo, inventarios e inversión, con fórmulas `=AVERAGE(...)` sobre `IMCE` y `SA`), `Imacec y empleo`
   (Imacec, Imacec no minero y ocupados, con su variación a/a en fórmulas) y `Léeme`.
 - Si el archivo se guardó con Excel y tiene gráficos, se actualiza con Excel mediante `xlwings`; si
   `xlwings` no está, se actualiza con openpyxl (conserva los gráficos, pero puede simplificar parte de

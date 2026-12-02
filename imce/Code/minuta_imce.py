@@ -357,7 +357,7 @@ class Minuta:
 
         df = self.serie([("total", "IMCE total"), ("sin_mineria", "IMCE sin minería")], desde="2004-01-01")
         self.lamina_graficos("IMCE total y sin minería", [
-            g("Índices", df, titulo="IMCE total y sin minería", hoja="IMCE total",
+            g("Índices", df, titulo="IMCE total y sin minería", hoja="IMCE total", y_min=20, y_max=80,
               nota=NOTA_50 + " Oct-19: estallido social; mar-20: Covid-19.")])
 
         df = self.serie([(k, s) for s, k in SECTORES.items() if s != "Minería"], desde="2011-01-01")
@@ -376,9 +376,9 @@ class Minuta:
               titulo="Expectativas de precios", hoja="Precios")])
 
         self.lamina_graficos("Presiones de salarios, costos y precios: promedio de los sectores", [
-            gp("Salarios", "Expectativas de salarios (promedio)", "Promedio salarios"),
-            gp("Costos", "Expectativas de costos (promedio)", "Promedio costos"),
-            gp("Precios", "Expectativas de precios (promedio)", "Promedio precios")])
+            gp("Salarios", "Expectativas de salarios (promedio)", "Promedio salarios", y_min=20, y_max=80),
+            gp("Costos", "Expectativas de costos (promedio)", "Promedio costos", y_min=20, y_max=80),
+            gp("Precios", "Expectativas de precios (promedio)", "Promedio precios", y_min=20, y_max=80)])
 
         self.lamina_graficos("Expectativas de empleo", [
             g("Expectativas de empleo", self.serie([("com_empleo", "Comercio"), ("con_empleo", "Construcción"),
@@ -399,14 +399,12 @@ class Minuta:
             g("Demanda (desest.)", self.serie([("com_demanda", "Comercio"), ("ind_demanda", "Industria"),
                                                ("con_demanda", "Construcción")], sa=True, desde="2011-01-01"),
               titulo="Situación actual de la demanda", hoja="Demanda SA", unidad="(Índice, desestacionalizado)",
-              nota=di.NOTA_SA + " Eje de 20 a 80: en 2020 la demanda de construcción e industria queda bajo la escala.",
-              y_min=20, y_max=80)])
+              nota=di.NOTA_SA, y_min=0, y_max=100)])
 
         self.lamina_graficos("Situación actual de inventarios y demanda: promedio de los sectores", [
             gp("Inventarios", "Inventarios (promedio)", "Promedio inventarios", y_min=20, y_max=80),
-            gp("Demanda (desest.)", "Demanda (promedio, desest.)", "Promedio demanda SA",
-               di.NOTA_SA + " Eje de 20 a 80: en 2020 queda bajo la escala.",
-               unidad="(Índice, desestacionalizado)", y_min=20, y_max=80)])
+            gp("Demanda (desest.)", "Demanda (promedio, desest.)", "Promedio demanda SA", di.NOTA_SA,
+               unidad="(Índice, desestacionalizado)", y_min=0, y_max=100)])
 
         self.capacidad()
 
@@ -505,44 +503,42 @@ class Minuta:
         return tabla, y
 
     def correlacion_imacec(self):
+        """Lámina con dos gráficos: expectativas de inversión vs demanda (promedios de los sectores) y el
+        indicador del IMCE más correlacionado con el Imacec. La tabla completa queda en el _datos.xlsx."""
+        # 1) inversión vs demanda (promedios), como en el gráfico de confianza empresarial
+        inv, nota_inv = self.promedio("Inversión", desde="2017-01-01")
+        dem, nota_dem = self.promedio("Demanda (desest.)", desde="2017-01-01")
+        df1 = pd.concat([inv.iloc[:, 0].rename("Inversión (prom.)"), dem.iloc[:, 0].rename("Demanda (prom., desest.)")],
+                        axis=1, sort=True).dropna(how="all")
+        graficos = [dict(df=df1, vineta=self.vineta("Expectativas de inversión y demanda (promedios)", df1),
+                         titulo="Expectativas de inversión y demanda", hoja="Inversion vs demanda",
+                         y_min=0, y_max=80, meses_entre_etiquetas=12,
+                         nota=f"{nota_inv} {nota_dem} {di.NOTA_SA} {NOTA_50}")]
+        # 2) indicador más correlacionado con el Imacec
         tabla, y = self.correlaciones()
         if tabla is None:
-            print("  ⚠️ Sin Imacec: se omite la lámina de correlaciones.")
+            print("  ⚠️ Sin Imacec: la lámina muestra solo inversión y demanda.")
+            self.lamina_graficos("Expectativas de inversión y demanda", graficos)
             return
-        lam = self.lamina("IMCE e Imacec: correlaciones")
         ref = next(iter(y))
         mejor = tabla.index[0]
-        total = tabla.loc["IMCE total", ref]
         adel = tabla["Adelanto (meses)"].head(10)
-        vinetas = [
-            f"El indicador más correlacionado con el {ref} (var. % a/a, trimestre móvil) es {mejor}: "
-            f"{num(tabla.loc[mejor, ref], 2)}" + (f" ({num(tabla.loc[mejor, 'Imacec no minero'], 2)} con el no minero)"
-                                                    if "Imacec no minero" in tabla else "")
-            + f"; el IMCE total, {num(total, 2)}. Período: 2010 en adelante, sin 2020-21.",
-            "La relación es coincidente: " + ("adelantar el IMCE no mejora la correlación de los diez más altos."
-                                              if (adel == 0).all() else
-                                              f"en {int((adel > 0).sum())} de los diez más altos la correlación mejora "
-                                              f"levemente con {int(adel[adel > 0].min())} a {int(adel.max())} "
-                                              f"{'mes' if adel.max() == 1 else 'meses'} de adelanto."),
-        ]
-        self.vinetas(lam, vinetas, Cm(1.3), Cm(2.4), Cm(31), Cm(2.4), tam=12)
-        top = tabla.head(10).copy()
-        _tabla_pptx(lam, top, Cm(1.3), Cm(5.4), Cm(15.2), [Cm(8.2), Cm(2.0), Cm(2.5), Cm(2.5)])
-        fg.pie(lam, Cm(1.3), Cm(15.3), Cm(15.2), [FUENTE, "Banco Central de Chile"],
-               "Coeficiente de correlación de Pearson con la variación a/a del trimestre móvil del Imacec; "
-               "adelanto: meses en que el indicador adelantado tiene la mayor correlación con el Imacec.", h=Cm(1.6))
-        self.datos[f"{self.n:02d} Correlaciones Imacec"] = top
+        vineta = (f"Correlación con el {ref} (var. % a/a, trimestre móvil; desde 2010, sin 2020-21): la más alta es "
+                  f"{mejor}, {num(tabla.loc[mejor, ref], 2)}; IMCE total, {num(tabla.loc['IMCE total', ref], 2)}. "
+                  + ("Es coincidente: adelantar el IMCE no la mejora."
+                     if (adel == 0).all() else f"Mejora levemente con {int(adel.max())} meses de adelanto."))
         serie = _serie_indicador(self, mejor)
-        df = pd.concat([serie.rename(mejor), y[ref].rename(f"{ref}, var. % a/a (der.)")], axis=1, sort=True)
-        df = df[df.index >= "2011-01-01"].dropna(how="all")
-        normal = df.iloc[:, 1][~df.index.year.isin([2020, 2021])]
-        y_min, y_max = _limites(df.iloc[:, [0]])
-        self.grafico(lam, df, DOS[1], ANCHO_DOS, "Mejor indicador vs Imacec", y=Cm(5.9), alto=Cm(9.1),
-                     titulo=f"{mejor} y {ref}", unidad="(Índice)", unidad_derecha="(Var. % a/a)",
-                     posicion_unidad="arriba", eje_derecho=[df.columns[1]], y_min=y_min, y_max=y_max, y_paso=10,
-                     y2_min=2 * math.floor(min(normal.min(), 0) / 2), y2_max=2 * math.ceil(normal.max() / 2),
-                     y2_paso=2, meses_entre_etiquetas=24, formato_fecha="yyyy", tam=10, etiqueta_ultimo=False,
-                     nota="Imacec: var. % a/a del trimestre móvil. Eje derecho acotado: 2020-21 fuera de escala.")
+        df2 = pd.concat([serie.rename(mejor), y[ref].rename(f"{ref}, var. % a/a (der.)")], axis=1, sort=True)
+        df2 = df2[df2.index >= "2011-01-01"].dropna(how="all")
+        normal = df2.iloc[:, 1][~df2.index.year.isin([2020, 2021])]
+        y_min, y_max = _limites(df2.iloc[:, [0]])
+        graficos.append(dict(df=df2, vineta=vineta, titulo=f"{mejor} y {ref}", hoja="Mejor indicador vs Imacec",
+                             unidad_derecha="(Var. % a/a)", eje_derecho=[df2.columns[1]], y_min=y_min, y_max=y_max,
+                             y2_min=2 * math.floor(min(normal.min(), 0) / 2), y2_max=2 * math.ceil(normal.max() / 2),
+                             y2_paso=2, nota="Imacec: var. % a/a del trimestre móvil (BCCh). Eje derecho acotado: "
+                                             "2020-21 fuera de escala. La tabla de correlaciones está en el _datos.xlsx."))
+        self.lamina_graficos("IMCE: inversión, demanda e Imacec", graficos)
+        self.datos[f"{self.n:02d} Correlaciones Imacec"] = tabla
 
     def compuestos(self):
         nombres = di.NOMBRES_COMPUESTOS
@@ -677,40 +673,6 @@ def _serie_indicador(minuta, etiqueta):
         if etiqueta == f"Promedio sectores: {nombre.lower()}":
             return m.prom[nombre][0]
     raise KeyError(etiqueta)
-
-
-def _tabla_pptx(lam, df, x, y, w, anchos, tam=10):
-    """Tabla nativa (editable) de PowerPoint: encabezado rojo Santander, correlaciones con 2 decimales."""
-    from pptx.enum.text import PP_ALIGN
-    filas, cols = len(df) + 1, len(df.columns) + 1
-    forma = lam.shapes.add_table(filas, cols, x, y, w, Cm(0.62) * filas)
-    t = forma.table
-    for j, a in enumerate(anchos[:cols]):
-        t.columns[j].width = a
-    encabezado = [df.index.name or ""] + list(df.columns)
-    for i in range(filas):
-        for j in range(cols):
-            c = t.cell(i, j)
-            if i == 0:
-                texto = str(encabezado[j])
-            elif j == 0:
-                texto = str(df.index[i - 1])
-            else:
-                v = df.iloc[i - 1, j - 1]
-                texto = str(int(v)) if df.columns[j - 1].startswith("Adelanto") else num(v, 2)
-            c.text = texto
-            c.margin_top = c.margin_bottom = Cm(0.05)
-            par = c.text_frame.paragraphs[0]
-            par.alignment = PP_ALIGN.LEFT if j == 0 else PP_ALIGN.CENTER
-            f = par.runs[0].font
-            f.size = Pt(tam)
-            f.name = fg.tipografia("fuente")
-            f.bold = i == 0
-            f.color.rgb = fg._rgb(255, 255, 255) if i == 0 else fg._rgb(*fg.GRIS_TEXTO)
-            c.fill.solid()
-            fondo = fg.PALETA[0] if i == 0 else (255, 255, 255) if i % 2 else (242, 242, 242)
-            c.fill.fore_color.rgb = fg._rgb(*fondo)
-    return forma
 
 
 def _limites_apilado(df):
