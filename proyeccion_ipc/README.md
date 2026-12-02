@@ -79,11 +79,18 @@ de modo que los agregados de `Base_IPC.xlsx` replican exactamente el Modelo A.
 
 ## Hojas de la proyección en `Base_IPC.xlsx`
 
-La proyección pega en `Base_IPC.xlsx` solo estas hojas (lista `HOJAS_BASE` del script):
-`Agregados`, `Var_mm`, `Var_12m`, `Indices`, `Productos`, `Var_mm_subclases`, `Incidencias`, `Difusion`,
-`Subclases`, `Matriz`, `Resumen_Proyecciones`, `Proy_mm`, `Nowcast_ENAP`, `Supermercados` y `Macro_BDE`. El libro completo de cada corrida (con `LEEME`, `Resumen`, `Modelo_agregados`,
-`Incidencias_bloques_A`, `Evaluacion`, `Test_DM` y `Fuentes`) queda en `Outputs/Proyeccion_IPC_completo.xlsx`.
-La Minuta IPC actualiza además, el día 8, las columnas del mes publicado en `Indices` y `Productos`.
+**Cada mes la proyección pega en `Base_IPC.xlsx` solo las hojas con datos y supuestos** (lista `HOJAS_MENSUALES`):
+`Resumen_Proyecciones`, `Proy_mm`, `Nowcast_ENAP`, `Supermercados` y `Macro_BDE`. Las demás son fórmulas que se
+nutren de ellas: `Indices` (proyección = índice anterior × (1 + `Proy_mm`)), `Productos` (índice anterior × variación de
+su subclase), `Agregados`, `Var_mm`, `Var_12m`, `Incidencias`, `Difusion`, `Var_mm_subclases`, `Subclases` y `Matriz`.
+Para que no dependan del mes, `Proy_mm` tiene las mismas columnas que `Indices` (2018-01 a 2027-12): en los meses
+publicados trae la variación efectiva y en los proyectados el supuesto; el último IPC efectivo está bajo la tabla de
+`Proy_mm`. Los meses publicados de `Indices` y `Productos` los escribe la Minuta IPC el día 8.
+
+Todas las hojas de fórmulas (`HOJAS_BASE`) se pegan solo la primera vez, si `Base_IPC.xlsx` no tiene la estructura
+vigente (el script lo revisa solo) o con `python proyeccion_ipc.py --rehacer-base` (p. ej. al extender el horizonte).
+El libro completo de cada corrida (con `LEEME`, `Resumen`, `Modelo_agregados`, `Incidencias_bloques_A`, `Evaluacion`,
+`Test_DM` y `Fuentes`) queda en `Outputs/Proyeccion_IPC_completo.xlsx`.
 
 Detalle de las hojas (la hoja `Perfil_Agregados` del libro es propia: el script no la toca):
 

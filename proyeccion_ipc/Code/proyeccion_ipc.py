@@ -32,12 +32,14 @@ Uso (no hay que editar nada; en Spyder basta F5):
     python proyeccion_ipc.py --via-excel     # cortafuego: Excel oculto descarga y corre todo (automático si
                                              # Python no tiene internet y existe Lanzador_IPC.xlsm)
     python proyeccion_ipc.py --desde-macro   # sin red: lo llama la macro de Excel ActualizarProyeccionIPC
+    python proyeccion_ipc.py --rehacer-base  # pega en Base_IPC.xlsx todas las hojas, no solo las mensuales
 
 Si el cortafuego no deja que Python descargue: con Lanzador_IPC.xlsm (macro minuta_ipc\Code\LanzadorIPC.bas, común
 con la minuta) Excel descarga lo listado en Inputs\descargas_macro.csv (INE, BDE y supermercados), corre este script
 con --desde-macro y pega Outputs\temporal\IPC_Chile_Proyecciones_nuevo.xlsx en Base_IPC.xlsx, conservando las hojas
 y columnas propias (con respaldo en la carpeta respaldo junto al libro).
-Base_IPC.xlsx nunca se reemplaza: se pegan las hojas del script en el libro existente.
+Base_IPC.xlsx nunca se reemplaza: cada mes se pegan solo Resumen_Proyecciones, Proy_mm, Nowcast_ENAP, Supermercados y
+Macro_BDE; el resto del libro son fórmulas que se nutren de ellas.
 
 Credenciales del BCCh (una vez por computador; nunca se escriben en este archivo). API Key Token:
   macOS (consola de Spyder; queda en el Llavero):
@@ -1511,7 +1513,7 @@ def guardar_csv(R):
 # =====================================================================================================
 # 8. EXCEL AUTOCONTENIDO (con fórmulas)
 # =====================================================================================================
-def construir_excel(R, destino=None):
+def construir_excel(R, destino=None, hojas=None):
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter as L_
     base = R["base"]
@@ -1562,7 +1564,8 @@ def construir_excel(R, destino=None):
         ("2. Subclases: 172 subclases; el peso y la participación en cada agregado se calculan con fórmulas desde Matriz.", False),
         ("3. Indices: historia efectiva (INE, y empalme del Excel automatizado para 2018-2022) y proyección por fórmula:", False),
         ("   índice(t) = índice(t-1) × (1 + Proy_mm(t)/100).", False),
-        ("4. Proy_mm (celdas amarillas = supuestos editables): variación mensual proyectada por subclase: Modelo A (bloques)", False),
+        ("4. Proy_mm: variación mensual por subclase, con las mismas columnas que Indices. Meses publicados: variación efectiva;", False),
+        ("   meses proyectados (amarillo, editables): Modelo A (bloques)", False),
         ("   con nowcast de combustibles, repartido entre las subclases de cada bloque (su suma replica el Modelo A).", False),
         ("   Gasolina y diésel hasta mar-27 están enlazados a Nowcast_ENAP: al cambiar un informe de ENAP se recalcula todo.", False),
         ("5. Agregados: índices de IPC, sin volátiles, volátiles, alimentos, energía, SAE, etc. con SUMPRODUCT.", False),
@@ -1609,16 +1612,26 @@ def construir_excel(R, destino=None):
     ws.freeze_panes = "C2"
 
     # ---------------------------------------------------------------------- Proy_mm (supuestos)
+    # Mismas columnas que Indices (2018-01 a H_FIN), para que las fórmulas de Indices no dependan del mes: en los meses
+    # publicados va la variación efectiva y en los proyectados, el supuesto (amarillo). Así, cada mes basta con pegar
+    # esta hoja (y Nowcast_ENAP, Resumen_Proyecciones, Supermercados, Macro_BDE) en Base_IPC.xlsx.
     ws = hoja("Proy_mm", ["Código subclase", "Glosa"], {2: 40})
-    pcol = {p: 3 + i for i, p in enumerate(fut)}
-    for p in fut:
-        c = ws.cell(1, pcol[p], p.strftime("%Y-%m")); c.font, c.fill = B_, F_PROY
+    pcol = col_mes
+    mm_sc = R["sc_lv"].pct_change() * 100
+    cab_meses(ws)
     for c in sc:
         r = r_sc[c]
         ws.cell(r, 1, str(c)); ws.cell(r, 2, base.sc_info.glosa[c])
-        for p in fut:
-            cell = ws.cell(r, pcol[p], round(float(R["sc_mm"].loc[p, c]), 4))
-            cell.fill = F_IN
+        for p in meses[1:]:
+            v = mm_sc.loc[p, c] if p in mm_sc.index else np.nan
+            if not np.isfinite(v):
+                continue
+            cell = ws.cell(r, pcol[p], round(float(v), 4))
+            if p > base.T:
+                cell.fill = F_IN
+    fila_T = last_sc + 2
+    ws.cell(fila_T, 1, "Último IPC efectivo").font = B_
+    ws.cell(fila_T, 2, base.T.strftime("%Y-%m")).font = B_
     ws.freeze_panes = "C2"
 
     # ---------------------------------------------------------------------- Nowcast_ENAP
@@ -1750,7 +1763,7 @@ def construir_excel(R, destino=None):
             ws.cell(1 + mth, j, round(float(dh.loc[mth, col]), 2))
     for i, p in enumerate(meses[1:], start=2):
         j = L_(col_mes[p])
-        ws.cell(i, 1, p.strftime("%Y-%m")); ws.cell(i, 2, "Proyección" if p > base.T else "Efectivo")
+        ws.cell(i, 1, p.strftime("%Y-%m")); ws.cell(i, 2, f'=IF(A{i}<=Proy_mm!$B${fila_T},"Efectivo","Proyección")')
         ws.cell(i, 3, f"=COUNTIF(Var_mm_subclases!{j}$2:{j}${last_sc},\">0\")/COUNT(Var_mm_subclases!{j}$2:{j}${last_sc})*100")
         ws.cell(i, 4, p.month)
         for k, col in enumerate(["K", "L", "M"]):
@@ -1785,7 +1798,6 @@ def construir_excel(R, destino=None):
     for p in meses:
         c = ws.cell(1, pcol_mes[p], p.strftime("%Y-%m"))
         c.font, c.fill = B_, F_PROY if p > base.T else F_HEAD
-    jT_ind, jT_prod = L_(col_mes[base.T]), L_(pcol_mes[base.T])
     for i, (cod, r_) in enumerate(info.iterrows(), start=2):
         ws.cell(i, 1, int(cod)); ws.cell(i, 2, r_.glosa); ws.cell(i, 3, str(r_.subclase)); ws.cell(i, 4, float(r_.peso))
         rs = r_sc[str(r_.subclase)]
@@ -1795,7 +1807,7 @@ def construir_excel(R, destino=None):
                 v = base.prod_idx.loc[p, cod]
                 ws.cell(i, j, None if pd.isna(v) else round(float(v), 4))
             else:
-                ws.cell(i, j, f"=${jT_prod}{i}*Indices!{L_(col_mes[p])}${rs}/Indices!${jT_ind}${rs}").fill = F_PROY
+                ws.cell(i, j, f"={L_(j - 1)}{i}*Indices!{L_(col_mes[p])}${rs}/Indices!{L_(col_mes[p] - 1)}${rs}").fill = F_PROY
     n_prod = len(info) + 1
     fila_ctrl = n_prod + 2
     ws.cell(fila_ctrl, 2, "IPC desde productos (control = Agregados!IPC)").font = B_
@@ -1943,14 +1955,15 @@ def construir_excel(R, destino=None):
     wb._sheets = [wb[n] for n in orden]
     wb.save(destino)
     _recalcular(destino)
-    # libro completo (con LEEME, evaluación y tests) para consulta; a Base_IPC.xlsx solo van las HOJAS_BASE
+    # libro completo (con LEEME, evaluación y tests) para consulta; a Base_IPC.xlsx solo van las hojas pedidas
     shutil.copy2(destino, LIBRO_COMPLETO)
+    hojas = hojas or HOJAS_BASE
     wb = openpyxl.load_workbook(destino)
-    for n in [n for n in wb.sheetnames if n not in HOJAS_BASE]:
+    for n in [n for n in wb.sheetnames if n not in hojas]:
         del wb[n]
-    wb._sheets = [wb[n] for n in HOJAS_BASE if n in wb.sheetnames]
+    wb._sheets = [wb[n] for n in hojas if n in wb.sheetnames]
     wb.save(destino)
-    log(f"Excel: {destino} (hojas para Base_IPC) y {LIBRO_COMPLETO} (libro completo)")
+    log(f"Excel: {destino} (hojas para Base_IPC: {', '.join(wb.sheetnames)}) y {LIBRO_COMPLETO} (libro completo)")
     return destino
 
 
@@ -1973,9 +1986,35 @@ LIBRO_ANTERIOR = OUTPUTS / "IPC_Chile_Proyecciones.xlsx"                 # nombr
 LIBRO_NUEVO = OUTPUTS / "temporal" / "IPC_Chile_Proyecciones_nuevo.xlsx"  # resultados de la corrida, para pegar
 LIBRO_COMPLETO = OUTPUTS / "Proyeccion_IPC_completo.xlsx"  # todas las hojas (LEEME, evaluación, tests); se reescribe
 # Hojas que la proyección pega en Base_IPC.xlsx (las demás quedan solo en Proyeccion_IPC_completo.xlsx)
+# Cada mes se pegan solo las hojas con datos y supuestos; las demás son fórmulas que se nutren de ellas (y de Indices
+# y Productos, cuyos meses publicados actualiza la Minuta IPC). Todas las HOJAS_BASE se pegan solo la primera vez,
+# si cambia la estructura (p. ej. el horizonte H_FIN) o con --rehacer-base.
+HOJAS_MENSUALES = ["Resumen_Proyecciones", "Proy_mm", "Nowcast_ENAP", "Supermercados", "Macro_BDE"]
 HOJAS_BASE = ["Agregados", "Var_mm", "Var_12m", "Indices", "Productos", "Var_mm_subclases",
               "Incidencias", "Difusion", "Subclases", "Matriz", "Resumen_Proyecciones", "Proy_mm", "Nowcast_ENAP",
               "Supermercados", "Macro_BDE"]
+
+
+def hojas_a_pegar(rehacer=False):
+    """HOJAS_MENSUALES si Base_IPC.xlsx ya tiene la estructura de fórmulas vigente (todas las hojas, y Proy_mm e Indices
+    con los meses 2018-01 a H_FIN en las mismas columnas); si no, todas las HOJAS_BASE."""
+    if rehacer or not BASE_IPC.exists():
+        return HOJAS_BASE
+    try:
+        wb = openpyxl.load_workbook(BASE_IPC, read_only=True)
+        meses = [p.strftime("%Y-%m") for p in pd.period_range("2018-01", H_FIN, freq="M")]
+        ok = all(n in wb.sheetnames for n in HOJAS_BASE if n != "Supermercados")
+        for n in ("Proy_mm", "Indices"):
+            if ok:
+                cab = [str(v) for v in next(wb[n].iter_rows(min_row=1, max_row=1, values_only=True))[2:2 + len(meses)]]
+                ok = cab == meses
+        wb.close()
+    except Exception as e:  # noqa: BLE001
+        log(f"  ⚠️ No pude revisar la estructura de {BASE_IPC.name} ({str(e)[:80]}); se pegan todas las hojas.")
+        return HOJAS_BASE
+    if not ok:
+        log("Base_IPC.xlsx no tiene la estructura de fórmulas vigente: se pegan todas las hojas de la proyección.")
+    return HOJAS_MENSUALES if ok else HOJAS_BASE
 
 
 def _migrar_libro_anterior():
@@ -2727,7 +2766,9 @@ encabezado.
 **Verificación:** el libro se recalculó con LibreOffice sin errores de fórmula. Los agregados coinciden con la proyección
 central de Python, y las incidencias suman exactamente la inflación del IPC.
 
-**Para actualizar:** correr `python proyeccion_ipc.py`, que pega sus hojas en `Base_IPC.xlsx` con el último IPC (sin tocar las demás). Para un escenario propio, editar
+**Para actualizar:** correr `python proyeccion_ipc.py`. Cada mes pega en `Base_IPC.xlsx` solo `Resumen_Proyecciones`,
+`Proy_mm`, `Nowcast_ENAP`, `Supermercados` y `Macro_BDE`; el resto son fórmulas que se recalculan solas (los meses
+publicados de `Indices` y `Productos` los escribe la Minuta IPC). Para un escenario propio, editar
 Proy_mm (por ejemplo, un alza de tarifas eléctricas en enero) o las filas de escenario de Nowcast_ENAP.
 
 ------------------------------------------------------------------------
@@ -2868,6 +2909,8 @@ def main():
     ap.add_argument("--sin-reporte", action="store_true", help="no genera el HTML")
     ap.add_argument("--solo-scraping", action="store_true",
                     help="solo toma la foto diaria de precios de supermercados (para correr todos los días)")
+    ap.add_argument("--rehacer-base", action="store_true",
+                    help="pega en Base_IPC.xlsx todas las hojas de la proyección (no solo las mensuales)")
     ap.add_argument("--via-excel", action="store_true",
                     help="cortafuego: Excel (oculto) descarga los datos y corre todo; ver Lanzador_IPC.xlsm")
     ap.add_argument("--desde-macro", action="store_true",
@@ -2883,7 +2926,8 @@ def main():
         if args.via_excel or (sys.platform == "win32" and _lanzador() and not _hay_internet()):
             if not args.via_excel:
                 log("Python no tiene acceso a internet (cortafuego): se descarga a través de Excel.")
-            return correr_via_excel(["--sin-reporte"] if args.sin_reporte else [])
+            return correr_via_excel((["--sin-reporte"] if args.sin_reporte else [])
+                                    + (["--rehacer-base"] if args.rehacer_base else []))
     if args.desde_macro:
         if (D_BDE / "json").exists():
             descargar_bde(desde_json=True)
@@ -2900,8 +2944,8 @@ def main():
     B = ModeloSubclases(base).correr(fijos)
     R = resultados(base, A, B)
     guardar_csv(R)
-    construir_excel(R)
     _migrar_libro_anterior()
+    construir_excel(R, hojas=hojas_a_pegar(args.rehacer_base))
     if args.desde_macro:                       # la macro de Excel pega en Base_IPC.xlsx
         (OUTPUTS / "temporal" / "pegar.txt").write_text(f"{LIBRO_NUEVO.resolve()};{BASE_IPC.resolve()}",
                                                          encoding="utf-8")

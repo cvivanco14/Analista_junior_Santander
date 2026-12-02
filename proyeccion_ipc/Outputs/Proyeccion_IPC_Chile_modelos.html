@@ -2571,10 +2571,15 @@ sin errores de fórmula. Los agregados coinciden con la proyección
 central de Python, y las incidencias suman exactamente la inflación del
 IPC.</p>
 <p><strong>Para actualizar:</strong> correr
-<code>python proyeccion_ipc.py</code>, que pega sus hojas en
-<code>Base_IPC.xlsx</code> con el último IPC (sin tocar las demás). Para
-un escenario propio, editar Proy_mm (por ejemplo, un alza de tarifas
-eléctricas en enero) o las filas de escenario de Nowcast_ENAP.</p>
+<code>python proyeccion_ipc.py</code>. Cada mes pega en
+<code>Base_IPC.xlsx</code> solo <code>Resumen_Proyecciones</code>,
+<code>Proy_mm</code>, <code>Nowcast_ENAP</code>,
+<code>Supermercados</code> y <code>Macro_BDE</code>; el resto son
+fórmulas que se recalculan solas (los meses publicados de
+<code>Indices</code> y <code>Productos</code> los escribe la Minuta
+IPC). Para un escenario propio, editar Proy_mm (por ejemplo, un alza de
+tarifas eléctricas en enero) o las filas de escenario de
+Nowcast_ENAP.</p>
 <hr />
 </section>
 <section id="propuesta-script-python-autocontenido" class="level2">
