@@ -278,9 +278,7 @@ def _celdas_con_excel(nuevo, destino):
                         celda.value = vals[k]
                         celda.color = None
                         total += 1
-                ws.range((1, j - 1)).api.Copy()                      # encabezado con formato de mes efectivo
-                ws.range((1, j)).api.PasteSpecial(-4122)
-                ws.range((1, j)).value = mes
+                ws.range((1, j)).color = ws.range((1, j - 1)).color  # encabezado con color de mes efectivo
         if dst.app.api.CutCopyMode:
             dst.app.api.CutCopyMode = False
         dst.save()

@@ -1546,9 +1546,18 @@ def construir_excel(R, destino=None, hojas=None):
             ws.column_dimensions[L_(j)].width = w
         return ws
 
+    def mes_fecha(p):
+        """Los meses se escriben como fecha (día 1) con formato mmm-yy, como en Base_IPC.xlsx."""
+        return pd.Timestamp(p.year, p.month, 1).to_pydatetime()
+
+    def celda_mes(ws, fila, col, p):
+        c = ws.cell(fila, col, mes_fecha(p))
+        c.number_format = "mmm-yy"
+        return c
+
     def cab_meses(ws, primera_col=C0, desde=meses):
         for p in desde:
-            c = ws.cell(1, col_mes[p] if primera_col == C0 else primera_col + list(desde).index(p), p.strftime("%Y-%m"))
+            c = celda_mes(ws, 1, col_mes[p] if primera_col == C0 else primera_col + list(desde).index(p), p)
             c.font, c.fill = B_, F_PROY if p > base.T else F_HEAD
 
     # ---------------------------------------------------------------------- LEEME
@@ -1631,7 +1640,7 @@ def construir_excel(R, destino=None, hojas=None):
                 cell.fill = F_IN
     fila_T = last_sc + 2
     ws.cell(fila_T, 1, "Último IPC efectivo").font = B_
-    ws.cell(fila_T, 2, base.T.strftime("%Y-%m")).font = B_
+    celda_mes(ws, fila_T, 2, base.T).font = B_
     ws.freeze_panes = "C2"
 
     # ---------------------------------------------------------------------- Nowcast_ENAP
@@ -1763,7 +1772,7 @@ def construir_excel(R, destino=None, hojas=None):
             ws.cell(1 + mth, j, round(float(dh.loc[mth, col]), 2))
     for i, p in enumerate(meses[1:], start=2):
         j = L_(col_mes[p])
-        ws.cell(i, 1, p.strftime("%Y-%m")); ws.cell(i, 2, f'=IF(A{i}<=Proy_mm!$B${fila_T},"Efectivo","Proyección")')
+        celda_mes(ws, i, 1, p); ws.cell(i, 2, f'=IF(A{i}<=Proy_mm!$B${fila_T},"Efectivo","Proyección")')
         ws.cell(i, 3, f"=COUNTIF(Var_mm_subclases!{j}$2:{j}${last_sc},\">0\")/COUNT(Var_mm_subclases!{j}$2:{j}${last_sc})*100")
         ws.cell(i, 4, p.month)
         for k, col in enumerate(["K", "L", "M"]):
@@ -1796,7 +1805,7 @@ def construir_excel(R, destino=None, hojas=None):
     pcol_mes = {p: PC0 + i for i, p in enumerate(meses)}
     ws = hoja("Productos", ["Código producto", "Glosa", "Subclase", "Peso 2023"], {2: 40})
     for p in meses:
-        c = ws.cell(1, pcol_mes[p], p.strftime("%Y-%m"))
+        c = celda_mes(ws, 1, pcol_mes[p], p)
         c.font, c.fill = B_, F_PROY if p > base.T else F_HEAD
     for i, (cod, r_) in enumerate(info.iterrows(), start=2):
         ws.cell(i, 1, int(cod)); ws.cell(i, 2, r_.glosa); ws.cell(i, 3, str(r_.subclase)); ws.cell(i, 4, float(r_.peso))
@@ -1833,7 +1842,7 @@ def construir_excel(R, destino=None, hojas=None):
         for j, h in [(1, "Clase"), (2, "Peso")]:
             c = ws.cell(fila, j, h); c.font, c.fill = B_, F_HEAD
         for p in meses_res:
-            c = ws.cell(fila, rcol[p], p.strftime("%Y-%m")); c.font, c.fill = B_, F_PROY if p > base.T else F_HEAD
+            c = celda_mes(ws, fila, rcol[p], p); c.font, c.fill = B_, F_PROY if p > base.T else F_HEAD
             ws.column_dimensions[L_(rcol[p])].width = 8
         fila += 1
         for nombre, nivel in CLASES_RESUMEN:
@@ -1892,8 +1901,15 @@ def construir_excel(R, destino=None, hojas=None):
             c = ws.cell(1, j, h); c.font, c.fill = B_, F_HEAD
             ws.column_dimensions[L_(j)].width = ancho
         for i, (ix, row) in enumerate(df.iterrows(), start=2):
-            vals = ([str(ix)] if index else []) + list(row.values)
+            if isinstance(ix, pd.Period) and ix.freqstr.startswith("M"):
+                ix = mes_fecha(ix)
+            elif isinstance(ix, pd.Timestamp):
+                ix = ix.to_pydatetime()
+            vals = ([ix if hasattr(ix, "year") else str(ix)] if index else []) + list(row.values)
             for j, v in enumerate(vals, start=1):
+                if hasattr(v, "year") and not isinstance(v, (int, float)):
+                    ws.cell(i, j, v).number_format = "mmm-yy" if index and j == 1 else "dd-mm-yyyy"
+                    continue
                 if isinstance(v, (float, np.floating)):
                     v = None if not np.isfinite(v) else round(float(v), 4)
                 elif isinstance(v, (np.integer,)):
@@ -2014,7 +2030,8 @@ def hojas_a_pegar(rehacer=False):
         ok = all(n in wb.sheetnames for n in HOJAS_BASE if n != "Supermercados")
         for n in ("Proy_mm", "Indices"):
             if ok:
-                cab = [str(v) for v in next(wb[n].iter_rows(min_row=1, max_row=1, values_only=True))[2:2 + len(meses)]]
+                cab = [v.strftime("%Y-%m") if hasattr(v, "strftime") else str(v)
+                       for v in next(wb[n].iter_rows(min_row=1, max_row=1, values_only=True))[2:2 + len(meses)]]
                 ok = cab == meses
         wb.close()
     except Exception as e:  # noqa: BLE001
