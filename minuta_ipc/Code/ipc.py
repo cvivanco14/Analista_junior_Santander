@@ -9,12 +9,11 @@ Fuentes:
   * Inputs/historico_bcch_indices.csv: agregados empalmados del Banco Central hasta dic-2023
     (canasta 2018), usados solo para la historia de los gráficos.
   * Inputs/pesos_canasta_2018.csv, difusion_historica.csv: insumos fijos de la canasta 2018.
-  * Inputs/ipc_base2018_alimentos.csv: IPC base 2018 del INE (división 1 y grupo 11.1) para
-    actualizar la CBA entre mar-2022 y dic-2023.
 
-CBA (metodología 2024 del MDSF): $66.896 a marzo de 2022, actualizada con un índice de alimentos
-que pondera, con las ponderaciones del IPC, la división 1 (alimentos y bebidas no alcohólicas) y
-el grupo 11.1 (restaurantes, cafés y similares); se encadena entre canastas en dic-2023.
+Velocidad del IPC sin volátiles (como el Banco Central en el IPoM): se desestacionalizan por separado
+los índices de bienes SV y servicios SV (STL robusto sobre el logaritmo, período 12), se agregan con sus
+ponderaciones de la canasta 2023 para obtener el IPC SV desestacionalizado, y la velocidad es la
+variación trimestral anualizada: ((I_t / I_t-3)^4 - 1) x 100.
 
 Los agregados desde 2023 se calculan como promedio ponderado de los índices de producto
 (Laspeyres base 2023): I_agregado = sum(w_i * I_i) / sum(w_i).
@@ -114,17 +113,6 @@ def cargar(datos: Path, insumos: Path) -> dict:
     })
     pesos = pd.Series({a: w[mat[a] == 1].sum() for a in AGREGADOS})
 
-    # índices de la división 1 y del grupo 11.1 (restaurantes), para la CBA
-    nivel = ine[ine["clase"] == 0]
-    d1 = nivel[(nivel["div"] == 1) & (nivel["grp"] == 0)].set_index("periodo")
-    rest = nivel[(nivel["div"] == 11) & (nivel["grp"] == 1)].set_index("periodo")
-    alim23 = ((d1["indice"] * d1["pond"].astype(float) + rest["indice"] * rest["pond"].astype(float))
-              / (d1["pond"].astype(float) + rest["pond"].astype(float))).sort_index()
-    b18 = pd.read_csv(insumos / "ipc_base2018_alimentos.csv")
-    b18.index = pd.PeriodIndex(b18.pop("periodo"), freq="M")
-    alim18 = ((b18.div1_alimentos * b18.pond_div1 + b18.grupo11_1_restaurantes * b18.pond_grupo11_1)
-              / (b18.pond_div1 + b18.pond_grupo11_1))
-
     hist = pd.read_csv(insumos / "historico_bcch_indices.csv")
     hist.index = pd.PeriodIndex(hist.pop("periodo"), freq="M")
     pesos18 = pd.read_csv(insumos / "pesos_canasta_2018.csv", index_col=0)["ponderacion_2018"]
@@ -133,7 +121,7 @@ def cargar(datos: Path, insumos: Path) -> dict:
         "general_ine": general, "indices": indices, "matriz": mat, "pesos": pesos,
         "agregados": agregados, "hist": hist, "pesos18": pesos18,
         "dif_hist": pd.read_csv(insumos / "difusion_historica.csv"),
-        "alim18": alim18, "alim23": alim23, "subclase_de": subclase_de,
+        "subclase_de": subclase_de,
     }
 
 
@@ -181,12 +169,41 @@ def difusion(d: dict, agregado: str) -> pd.Series:
     return (sube / len(cols) * 100).iloc[1:]
 
 
-CBA_MAR2022 = 66896  # valor mensual por persona de la CBA, metodología 2024 (MDSF)
+# ------------------------------------------------------------------ velocidad (series desestacionalizadas)
+COMPONENTES_SV = ("Bienes sin volátiles", "Servicios sin volátiles")
 
 
-def cba(d: dict) -> pd.Series:
-    """Canasta Básica de Alimentos ($ por persona), réplica de la metodología 2024 del MDSF."""
-    a18, a23 = d["alim18"], d["alim23"]
-    indice = pd.concat([a18[a18.index <= CAMBIO_CANASTA],
-                        a18[CAMBIO_CANASTA] * a23[a23.index > CAMBIO_CANASTA] / a23[CAMBIO_CANASTA]])
-    return CBA_MAR2022 * indice / indice[pd.Period("2022-03", "M")]
+def indice_empalmado(d: dict, agregado: str, desde="2010-01") -> pd.Series:
+    """Índice (base = 100 en 'desde') encadenando la variación mensual empalmada (Banco Central hasta dic-2023,
+    INE canasta 2023 desde 2024)."""
+    mm = variacion(d, agregado, 1).loc[pd.Period(desde, "M"):]
+    return 100 * (1 + mm / 100).cumprod()
+
+
+def desestacionalizar(indice: pd.Series) -> pd.Series:
+    """STL robusto sobre el log del índice (período 12, ventana estacional 13)."""
+    import numpy as np
+    from statsmodels.tsa.seasonal import STL
+    s = indice.dropna()
+    y = pd.Series(np.log(s.values), index=s.index.to_timestamp())
+    r = STL(y, period=12, seasonal=13, robust=True).fit()
+    return pd.Series(np.exp((y - r.seasonal).values), index=s.index)
+
+
+def velocidad(indice_sa: pd.Series) -> pd.Series:
+    """Variación trimestral anualizada de la serie desestacionalizada: ((I_t/I_t-3)^4 - 1) x 100."""
+    return ((indice_sa / indice_sa.shift(3)) ** 4 - 1) * 100
+
+
+def velocidad_sv(d: dict) -> pd.DataFrame:
+    """Índices desestacionalizados y velocidad de bienes SV, servicios SV e IPC SV (agregado de ambos)."""
+    sa = {a: desestacionalizar(indice_empalmado(d, a)) for a in COMPONENTES_SV}
+    w = d["pesos"]
+    mm = {a: s.pct_change() for a, s in sa.items()}
+    mm_sv = sum(w[a] * mm[a] for a in COMPONENTES_SV) / sum(w[a] for a in COMPONENTES_SV)
+    sa["IPC sin volátiles"] = 100 * (1 + mm_sv.fillna(0)).cumprod()
+    out = pd.DataFrame({f"{a} (sa)": s for a, s in sa.items()})
+    for a, s in sa.items():
+        out[f"Velocidad {a}"] = velocidad(s)
+        out[f"Var. m/m {a} (sa)"] = s.pct_change() * 100
+    return out

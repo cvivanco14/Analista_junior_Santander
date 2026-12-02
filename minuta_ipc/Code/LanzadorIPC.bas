@@ -13,7 +13,7 @@ Option Explicit
 '      script de Python en cada corrida).
 '   2. Corre el script con --desde-macro (sin red). El script deja en <proyecto>\Outputs\temporal\pegar.txt
 '      qué libro de resultados va en qué libro de trabajo (Base_IPC.xlsx).
-'   3. Abre Base_IPC.xlsx (o usa el que esté abierto), guarda un respaldo en Outputs\respaldo\ y pega hoja por hoja
+'   3. Abre el libro de trabajo (Base_IPC.xlsx o Base_Proyecciones_IPC.xlsx; o usa el que esté abierto), guarda un respaldo en Outputs\respaldo\ y pega hoja por hoja
 '      (fórmulas, valores y formatos desde A1). Las hojas que no genera el script, y las columnas a la derecha de
 '      lo que escribe, no se tocan. Guarda ese mismo libro (no lo reemplaza).
 '
@@ -69,8 +69,8 @@ Private Sub Actualizar(ByVal proyecto As String, ByVal script As String, ByVal c
     If carpeta = "" Then Exit Sub
 
     If Not mSilencioso Then
-        If MsgBox("Se descargarán los datos, se correrá " & script & " y se actualizará Base_IPC.xlsx " & _
-                  "(con respaldo previo)." & vbCrLf & vbCrLf & "Carpeta: " & carpeta & vbCrLf & vbCrLf & _
+        If MsgBox("Se descargarán los datos, se correrá " & script & " y se actualizará su libro de trabajo " & _
+                  "(Base_IPC o Base_Proyecciones_IPC, con respaldo previo)." & vbCrLf & vbCrLf & "Carpeta: " & carpeta & vbCrLf & vbCrLf & _
                   "¿Continuar?", vbQuestion + vbOKCancel, TITULO) <> vbOK Then Exit Sub
     End If
 

@@ -3,12 +3,12 @@
 - Trabajar y hacer push directamente en `main` (no crear ramas ni PRs salvo que se pida).
 - Cada minuta/proyecto va en su propia carpeta con `Code/`, `Inputs/` y `Outputs/`, rutas
   relativas al script con `Path(__file__)` (nada de rutas por usuario de Windows/OneDrive).
-- La Minuta IPC vive en `minuta_ipc/` (script principal: `minuta_ipc/Code/minuta_ipc.py`). Su base `minuta_ipc/Outputs/Base_IPC.xlsx` es compartida con la Proyección del IPC: cada script pega solo sus hojas (nunca reemplaza el libro).
+- La Minuta IPC vive en `minuta_ipc/` (script principal: `minuta_ipc/Code/minuta_ipc.py`). Formato Santander (autor Gerencia de Estudios): PDF y presentación. Su base `minuta_ipc/Outputs/Base_IPC.xlsx` no tiene proyecciones; la minuta pega Cuadro 1, Cuadro 2 y Velocidad y escribe los meses publicados en Indices y Productos (nunca reemplaza el libro).
 - Cortafuego: `minuta_ipc/Code/LanzadorIPC.bas` es la macro del lanzador `Lanzador_IPC.xlsm` (común a minuta y proyección); los scripts lo abren en Excel oculto si Python no tiene internet (`--via-excel` / `--desde-macro`).
 - La Minuta de Remuneraciones vive en `remuneraciones/` (un solo script: `remuneraciones/Code/minuta_remuneraciones.py`, que también descarga los datos).
 - La Minuta IMCE vive en `imce/` (lanzador `imce/run_minuta_imce.py`; scripts `imce/Code/minuta_imce.py` y `datos_imce.py`).
 - La Minuta IPEC vive en `ipec/` (lanzador `ipec/run_minuta_ipec.py`; scripts `ipec/Code/minuta_ipec.py` y `datos_ipec.py`; base `ipec/Outputs/Base_IPEC.xlsx`).
 - El Chartpack de Expectativas vive en `chartpack_expectativas/` (lanzador `chartpack_expectativas/run_chartpack_expectativas.py`; `Code/encuestas_bcch.py` descarga EEE/EOF; `Code/build_chartpack.py` arma el chartpack y actualiza `Chartpack_Expectativas.xlsx`).
-- La Proyección del IPC vive en `proyeccion_ipc/` (script único: `proyeccion_ipc/Code/proyeccion_ipc.py`).
+- La Proyección del IPC vive en `proyeccion_ipc/` (script único: `proyeccion_ipc/Code/proyeccion_ipc.py`; libro de trabajo `proyeccion_ipc/Outputs/Base_Proyecciones_IPC.xlsx`, proyección central = Modelo A con nowcast de combustibles).
 - El módulo común `formato_graficos.py` vive en `formato/` (versión vigente; subir `VERSION` al cambiarlo y entregarlo para copiarlo a `00_Administrativos\Manual de Estilo` en SharePoint).
 - Al terminar, entregar también el código para descargar.

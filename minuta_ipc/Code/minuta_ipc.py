@@ -1,26 +1,27 @@
-"""Minuta IPC: descarga los índices del INE, calcula los agregados con la matriz de volátiles
-y genera el reporte en PDF.
+"""Minuta IPC (formato Santander): descarga los índices del INE, calcula los agregados con la matriz de volátiles
+y genera la minuta en PDF, la presentación en PowerPoint y actualiza Base_IPC.xlsx.
 
 Uso (desde minuta_ipc/Code, o con F5 en Spyder / VS Code):
     python minuta_ipc.py                    # descarga del INE y genera la minuta del último mes
     python minuta_ipc.py --sin-descarga     # usa los Excel ya guardados en Inputs/INE/
     python minuta_ipc.py --mes 2026-07      # genera la minuta de un mes anterior
-    python minuta_ipc.py --sin-anexo        # omite el anexo de 172 subclases (más rápido)
+    python minuta_ipc.py --sin-anexo        # omite el anexo de 172 subclases del PDF (más rápido)
     python minuta_ipc.py --via-excel        # cortafuego: Excel oculto descarga (automático si no hay internet)
+
+Salidas en Outputs/:
+    Minuta_IPC_<mes>_<año>.pdf          documento (Gerencia de Estudios): principales resultados, Cuadros 1 y 2,
+                                        gráficos y, opcional, anexo de subclases
+    Presentación_IPC_<mes>_<año>.pptx   presentación con formato_graficos.py (Manual de Estilo): resultados,
+                                        Cuadros 1 y 2 y los gráficos (sin anexo); también en PDF si se puede
+    Base_IPC.xlsx                       base de datos del IPC (sin proyecciones). La minuta pega las hojas
+                                        Cuadro 1, Cuadro 2 y Velocidad, y escribe los meses publicados en Indices y
+                                        Productos; el resto del libro (fórmulas, hojas propias) no se toca
+    IPC_Base_Subclases.xlsx             datos del anexo de subclases
 
 Cortafuego: si Python no tiene internet y existe Lanzador_IPC.xlsm (macro Code/LanzadorIPC.bas), el script abre
 Excel oculto, que descarga los datos del INE, vuelve a correr este script con --desde-macro y pega en Base_IPC.xlsx.
 
-Carpetas (relativas a este archivo, funcionan en cualquier computador):
-    Code/          minuta_ipc.py, ipc.py, graficos_ipc.py, anexo_subclases.py
-    Inputs/        insumos fijos (matriz_productos.csv, historico_bcch_indices.csv, ...)
-    Inputs/INE/    Excel descargados del INE (se reemplazan en cada corrida)
-    Outputs/       "Minuta IPC <mes> <año>.pdf", Base_IPC.xlsx (datos de cada gráfico y cuadro; compartido con
-                   la proyección: se pegan las hojas de la minuta sin tocar las demás) e
-                   IPC_Base_Subclases.xlsx (datos de los gráficos del anexo de subclases)
-    Outputs/figuras/  gráficos PNG de la minuta y del anexo (se regeneran)
-
-Antes de cada minuta, completar EXPECTATIVAS (y COMENTARIO si corresponde).
+Antes de cada minuta, completar EXPECTATIVAS (y VISION / COMENTARIO si corresponde).
 """
 
 import argparse
@@ -48,8 +49,8 @@ INSUMOS = INPUTS                 # insumos fijos (CSV)
 DATOS = INPUTS / "INE"           # Excel descargados del INE
 FIGURAS = OUTPUTS / "figuras"    # PNG intermedios
 SALIDA = OUTPUTS                 # PDF de la minuta
-BASE_XLSX = OUTPUTS / "Base_IPC.xlsx"  # libro de trabajo compartido con la proyección (se pega, no se reemplaza)
-BASE_NUEVA = OUTPUTS / "temporal" / "Base_IPC_minuta.xlsx"  # Cuadro 1, Cuadro 2 y CBA, para pegar como hojas
+BASE_XLSX = OUTPUTS / "Base_IPC.xlsx"  # base de datos del IPC (se pega, no se reemplaza)
+BASE_NUEVA = OUTPUTS / "temporal" / "Base_IPC_minuta.xlsx"  # Cuadro 1, Cuadro 2 y Velocidad, para pegar como hojas
 BASE_CELDAS = OUTPUTS / "temporal" / "Base_IPC_minuta_indices.xlsx"  # meses publicados para Indices y Productos
 MESES_INDICES = 12             # meses publicados que se escriben en Indices y Productos de Base_IPC.xlsx
 MANIFIESTO = INPUTS / "descargas_macro.csv"  # lo que descarga la macro de Excel si hay cortafuego
@@ -62,7 +63,7 @@ import graficos_ipc as g  # noqa: E402
 import ipc  # noqa: E402
 
 # ------------------------------------------------------------------ configuración (cambiar cada mes)
-AUTOR = "Andrés Sansone"
+AUTOR = "Gerencia de Estudios"   # documento, portada y pie de las láminas
 # Expectativas de variación mensual del IPC para el mes del reporte, en % (ej. 0.3). None = sin dato.
 EXPECTATIVAS = {
     "seguros": None,           # seguros de inflación (tarde del día anterior)
@@ -72,12 +73,16 @@ EXPECTATIVAS = {
     "eof": None,               # Encuesta de Operadores Financieros (BCCh)
 }
 EXPECTATIVA_SV = None          # EEE para el IPC sin volátiles, en % m/m
-COMENTARIO = ""                # párrafo libre al final de los destacados (opcional)
+VISION = ""                    # lectura de la Gerencia al cierre del 2° bullet (proyección de fin de año, TPM...)
+COMENTARIO = ""                # párrafo libre al final de los resultados (opcional)
 INICIO_GRAFICOS = "2019-01"
 
 MESES_LARGOS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
                 "septiembre", "octubre", "noviembre", "diciembre"]
-AZUL_OXFORD = colors.Color(0.0, 0.13, 0.28)
+ROJO_SANTANDER = colors.HexColor("#EC0000")
+GRIS_TEXTO = colors.HexColor("#595959")
+META = 3.0                       # meta de inflación del Banco Central
+MANUAL_ESTILO = ("00_Administrativos", "Administrativos")   # carpeta del Manual de Estilo (formato_graficos.py)
 
 
 # ------------------------------------------------------------------ formato
@@ -144,7 +149,7 @@ class Mes:
         self.aa["IPC"] = pd.concat([hist(self.aa["IPC"]), aa_ref, aa_of[aa_of.index.year >= 2025]])
         self.inc = {a: ipc.incidencia(d, a, 1) for a in ipc.AGREGADOS}
         self.prod = ipc.productos(d, p)
-        self.cba = ipc.cba(d)
+        self.vel = ipc.velocidad_sv(d).loc[:p]
 
     def acumulado(self, a):
         if a == "IPC":
@@ -190,6 +195,49 @@ def titulo(m: Mes):
     return t + "."
 
 
+COMPONENTES_INC = {"Bienes SV": "Bienes sin volátiles", "Servicios SV": "Servicios sin volátiles",
+                   "Energía volátil": "Energía Volátiles", "Alimentos volátiles": "Alim. Volát.",
+                   "Resto volátiles": "Resto volátiles"}
+
+
+def frente_meta(v):
+    d = round(v, 1) - META
+    return "por sobre" if d >= 0.3 else "por debajo de" if d <= -0.3 else "en torno a"
+
+
+def bullets_flash(m: Mes):
+    """Dos bullets iniciales al estilo de un flash: el dato frente a lo esperado y su efecto en la inflación anual,
+    y la tendencia (velocidad del IPC sin volátiles desestacionalizado) frente a la meta."""
+    p, pa = m.p, m.p - 1
+    v, aa, aa_a = m.mm["IPC"][p], m.aa["IPC"][p], m.aa["IPC"][pa]
+    comp, _ = expectativas_texto(v)
+    inc = pd.Series({k: m.inc[a][p] for k, a in COMPONENTES_INC.items()})
+    mayor = inc.abs().idxmax()
+    b1 = (f"<b>El IPC de {mes_largo(p)} "
+          + verbo(v, f"subió {pct(abs(v))}", f"cayó {pct(abs(v))}", "no varió") + " m/m"
+          + (f", {comp}" if comp else "") + "</b>, con lo que la inflación anual "
+          + verbo(aa - aa_a, f"subió a {pct(aa)}", f"bajó a {pct(aa)}", f"se mantuvo en {pct(aa)}")
+          + f" ({pct(aa_a)} en {mes_largo(pa)}). El IPC sin volátiles varió {pct(m.mm['IPC sin volátiles'][p])} m/m y "
+          f"se ubicó en {pct(m.aa['IPC sin volátiles'][p])} a/a. La mayor incidencia del mes provino de "
+          f"{mayor.lower() if not mayor.startswith(('Bienes SV', 'Servicios SV')) else 'los ' + mayor.replace('SV', 'sin volátiles').lower()}"
+          f" ({num(inc[mayor], 2)} pp.).")
+    _, frase_exp = expectativas_texto(v)
+    if frase_exp:                     # detalle de las expectativas, sin repetir la comparación
+        detalle = frase_exp.split(": ", 1)[-1]
+        b1 += f" {detalle[0].upper()}{detalle[1:]}"
+    vel = m.vel
+    col = lambda a: f"Velocidad {a}"  # noqa: E731
+    vs, vs_a = vel[col("IPC sin volátiles")][p], vel[col("IPC sin volátiles")][pa]
+    b2 = (f"<b>La velocidad del IPC sin volátiles se ubicó en {pct(vs)} anualizado</b> (variación trimestral de la "
+          f"serie desestacionalizada), {frente_meta(vs)} la meta de {pct(META, 0)} y "
+          + verbo(vs - vs_a, "por sobre", "por debajo de", "similar a") + f" la de {mes_largo(pa)} ({pct(vs_a)}). "
+          f"Por componentes, la velocidad de los servicios sin volátiles fue {pct(vel[col('Servicios sin volátiles')][p])} "
+          f"y la de los bienes sin volátiles, {pct(vel[col('Bienes sin volátiles')][p])}.")
+    if VISION:
+        b2 += f" {VISION}"
+    return [b1, b2]
+
+
 def destacados(m: Mes):
     p, pa = m.p, m.p - 1
     mm = lambda a, q=p: m.mm[a][q]  # noqa: E731
@@ -200,18 +248,7 @@ def destacados(m: Mes):
         return (verbo(mm(a, q), f"{sube} {pct(abs(mm(a, q)))}", f"{baja} {pct(abs(mm(a, q)))}", igual)
                 + f" m/m ({pct(aa(a, q))} a/a)")
 
-    b = []
-    b.append(f"<b>La inflación anual se ubicó en {pct(aa('IPC'))} en {mes_largo(p)}</b>, "
-             + verbo(aa("IPC") - aa("IPC", pa), "aumentando", "disminuyendo", "manteniéndose")
-             + f" respecto de {mes_largo(pa)} ({pct(aa('IPC', pa))}). El IPC sin volátiles pasó de un "
-             f"{pct(aa('IPC sin volátiles', pa))} anual en {mes_largo(pa)} a un {pct(aa('IPC sin volátiles'))} "
-             f"en {mes_largo(p)}.")
-
-    _, frase_exp = expectativas_texto(mm("IPC"))
-    b.append(f"<b>El IPC total registró "
-             + verbo(mm("IPC"), "un crecimiento", "una disminución", "una variación nula")
-             + f" de {pct(mm('IPC'))} m/m en {mes_largo(p)}, alcanzando {pct(aa('IPC'))} a/a.</b>"
-             + (f" {frase_exp}" if frase_exp else ""))
+    b = bullets_flash(m)   # dato del mes, inflación anual y expectativas; tendencia (velocidad)
 
     t = (f"<b>El IPC sin volátiles registró una variación de {pct(mm('IPC sin volátiles'))} m/m y "
          f"{pct(aa('IPC sin volátiles'))} a/a</b> ({pct(aa('IPC sin volátiles', pa))} en {mes_largo(pa)})")
@@ -263,14 +300,6 @@ def destacados(m: Mes):
     b.append(f"En términos de difusión, el {pct(dif[p])} de los productos registró una variación mensual "
              f"positiva en {mes_largo(p)}, versus {pct(dif[pa])} en {mes_largo(pa)}.")
 
-    c = m.cba
-    c_mm, c_mm_a = (c[p] / c[pa] - 1) * 100, (c[pa] / c[pa - 1] - 1) * 100
-    c_aa, c_aa_a = (c[p] / c[p - 12] - 1) * 100, (c[pa] / c[pa - 12] - 1) * 100
-    b.append(f"La Canasta Básica de Alimentos (CBA, metodología 2024) se ubicó en ${num(c[p], 0)} por persona, con una variación "
-             f"de {pct(c_mm)} m/m ({pct(c_mm_a)} en {mes_largo(pa)}) y de {pct(c_aa)} a/a ({pct(c_aa_a)} en "
-             f"{mes_largo(pa)}), equivalente a "
-             + verbo(c[p] - c[p - 12], "un aumento", "una disminución", "una variación", 0)
-             + f" de ${num(abs(c[p] - c[p - 12]), 0)} en doce meses.")
     if COMENTARIO:
         b.append(COMENTARIO)
     return b
@@ -300,17 +329,10 @@ def cuadro_agregados(m: Mes):
         inc = sum(m.inc[x][p] for x in ("IPC sin volátiles", "IPC volátiles")) if a == "IPC" else m.inc[a][p]
         filas.append(["&nbsp;" * 4 * s + etq, num(m.d["pesos"][a]), pct(m.mm[a][pa]), pct(m.mm[a][p]),
                        num(inc, 2), pct(m.aa[a][pa]), pct(m.aa[a][p]), pct(m.acumulado(a))])
-    c = m.cba
-    dic = pd.Period(f"{p.year - 1}-12", "M")
-    filas.append(["CBA ($ por persona)", f"${num(c[p], 0)}", pct((c[pa] / c[pa - 1] - 1) * 100), pct((c[p] / c[pa] - 1) * 100),
-                  "-", pct((c[pa] / c[pa - 12] - 1) * 100), pct((c[p] / c[p - 12] - 1) * 100),
-                  pct((c[p] / c[dic] - 1) * 100)])
-    titulo = "Cuadro 1: Inflación mensual, anual e incidencias (%, pp.) y Canasta Básica de Alimentos."
+    titulo = "Cuadro 1: Inflación mensual, anual e incidencias (%, pp.)"
     nota = ("Nota: agregados calculados con los índices por producto del INE (canasta 2023=100) y la clasificación "
             "de productos volátiles del Banco Central; A&I = administrados e indexados. Las cifras del IPC total "
-            "corresponden a las publicadas por el INE. La CBA replica la metodología 2024 del MDSF ($66.896 a marzo "
-            "de 2022, actualizada con el IPC de alimentos dentro y fuera del hogar); puede diferir en pocos pesos de "
-            "la cifra oficial por redondeo de los índices. Fuente: INE, MDSF y Banco Central de Chile.")
+            "corresponden a las publicadas por el INE. Fuente: INE y Banco Central de Chile.")
     return titulo, filas, nota
 
 
@@ -326,6 +348,20 @@ def cuadro_productos(m: Mes):
 
 
 # ------------------------------------------------------------------ figuras
+class Figura:
+    """Gráfico de la minuta: número, título, unidad, fuente (y nota), imagen y datos."""
+    def __init__(self, num, titulo, unidad, png, datos, fuente="INE y Banco Central de Chile", nota=None):
+        self.num, self.titulo, self.unidad, self.png, self.datos = num, titulo, unidad, png, datos
+        self.fuente, self.nota = fuente, nota
+
+
+NOTA_CANASTA = ("Hasta dic-2023, agregados empalmados del Banco Central (canasta 2018); desde ene-2024, canasta "
+                "2023=100 del INE (línea punteada).")
+NOTA_VELOCIDAD = ("Velocidad: variación trimestral anualizada, ((I_t / I_t-3)^4 − 1) × 100, de los índices "
+                  "desestacionalizados (STL). El IPC sin volátiles agrega bienes y servicios sin volátiles, "
+                  "desestacionalizados por separado, con sus ponderaciones de la canasta 2023.")
+
+
 def generar_figuras(m: Mes):
     FIGURAS.mkdir(parents=True, exist_ok=True)
     for f in FIGURAS.glob("fig*.png"):
@@ -334,55 +370,49 @@ def generar_figuras(m: Mes):
     rng = lambda s: s.loc[ini:p]  # noqa: E731
     figs = []
     nueva = lambda: FIGURAS / f"fig{len(figs) + 1:02d}.png"  # noqa: E731
-    t = lambda x: f"Gráfico {len(figs) + 1}: {x}"  # noqa: E731
-    nota_bc = "Fuente: INE y Banco Central de Chile."
     cc = ipc.CAMBIO_CANASTA
-    m.datos = {}  # datos de cada gráfico (nombre -> DataFrame)
 
-    def guardar(nombre, columnas: dict):
-        m.datos[f"G{len(figs) + 1} {nombre}"] = pd.DataFrame(columnas)
+    def agregar(titulo, unidad, png, datos, **kw):
+        figs.append(Figura(len(figs) + 1, titulo, unidad, png, pd.DataFrame(datos), **kw))
 
-    guardar("Inflación total", {"Var. % a/a": rng(m.aa["IPC"]), "Var. % m/m": rng(m.mm["IPC"])})
-    figs.append(g.lineas_barras(nueva(), t("Inflación total"), "(var. % a/a y m/m)",
-                                {"Var. % a/a": rng(m.aa["IPC"])}, rng(m.mm["IPC"]), nota_bc, cc))
+    d1 = {"Var. % a/a": rng(m.aa["IPC"]), "Var. % m/m (der.)": rng(m.mm["IPC"])}
+    agregar("Inflación total", "(var. % a/a y m/m)",
+            g.lineas_barras(nueva(), {"Var. % a/a": d1["Var. % a/a"]}, d1["Var. % m/m (der.)"], cc), d1,
+            nota=NOTA_CANASTA)
 
     cats = {"IPC total": "IPC", "Alim. volátiles": "Alim. Volát.", "Bienes SV": "Bienes sin volátiles",
             "Energía volátil": "Energía Volátiles", "Resto volátiles": "Resto volátiles",
             "Servicios SV": "Servicios sin volátiles"}
     var = pd.Series({k: m.mm[a][p] for k, a in cats.items()})
     inc = pd.Series({k: (var["IPC total"] if a == "IPC" else m.inc[a][p]) for k, a in cats.items()})
-    guardar("Agregados mes", {"Var. % m/m": var, "Incidencia (pp.)": inc})
-    figs.append(g.barras_mes(nueva(), t("IPC y agregados con y sin volátiles"),
-                             f"(var. % m/m e incidencias en pp., {mes_largo(p)} {p.year})", var, inc))
+    agregar("IPC y agregados con y sin volátiles", f"(var. % m/m e incidencias en pp., {mes_largo(p)} {p.year})",
+            g.barras_mes(nueva(), var, inc), {"Var. % m/m": var, "Incidencia (pp.)": inc}, fuente="INE")
 
     comp = {"Bienes SV": "Bienes sin volátiles", "Servicios SV": "Servicios sin volátiles",
             "Energía volátil": "Energía Volátiles", "Alim. volátiles": "Alim. Volát.",
             "Resto volátiles": "Resto volátiles"}
-    guardar("Incidencias a-a", {"IPC total": rng(m.aa["IPC"]),
-                                **{k: rng(ipc.incidencia(m.d, a, 12)) for k, a in comp.items()}})
-    figs.append(g.incidencias_apiladas(nueva(), t("Incidencias en la inflación anual"), "(var. % a/a e incidencias en pp.)",
-                                       rng(m.aa["IPC"]), {k: rng(ipc.incidencia(m.d, a, 12)) for k, a in comp.items()},
-                                       linea_canasta=cc))
-    guardar("IPC total y SV", {"IPC total": rng(m.aa["IPC"]), "IPC sin volátiles": rng(m.aa["IPC sin volátiles"])})
-    figs.append(g.lineas_barras(nueva(), t("IPC total e IPC sin volátiles"), "(var. % a/a)",
-                                {"IPC total": rng(m.aa["IPC"]), "IPC sin volátiles": rng(m.aa["IPC sin volátiles"])},
-                                nota=nota_bc, linea_canasta=cc))
-    guardar("Servicios SV", {"Servicios SV": rng(m.aa["Servicios sin volátiles"]),
-                             "Administrados e indexados": rng(m.aa["Servicios_A&I_sv"]),
-                             "Resto (exc. A&I)": rng(m.aa["Servicios_ Resto_sv"])})
-    figs.append(g.lineas_barras(nueva(), t("IPC servicios sin volátiles"), "(var. % a/a)",
-                                {"Servicios SV": rng(m.aa["Servicios sin volátiles"]),
-                                 "Administrados e indexados": rng(m.aa["Servicios_A&I_sv"]),
-                                 "Resto (exc. A&I)": rng(m.aa["Servicios_ Resto_sv"])}, nota=nota_bc, linea_canasta=cc))
-    c = m.cba
-    guardar("CBA nivel", {"CBA ($ por persona)": rng(c)})
-    figs.append(g.lineas_barras(nueva(), t("Canasta Básica de Alimentos"), "(costo en $)",
-                                {"CBA": rng(c)}, nota="Fuente: elaboración propia con datos del INE y MDSF.", dec=0))
-    guardar("CBA variación", {"Var. % a/a": rng((c / c.shift(12) - 1) * 100),
-                              "Var. % m/m": rng((c / c.shift(1) - 1) * 100)})
-    figs.append(g.lineas_barras(nueva(), t("Canasta Básica de Alimentos"), "(var. % a/a y m/m)",
-                                {"Var. % a/a": rng((c / c.shift(12) - 1) * 100)}, rng((c / c.shift(1) - 1) * 100),
-                                nota="Fuente: elaboración propia con datos del INE y MDSF."))
+    incs = {k: rng(ipc.incidencia(m.d, a, 12)) for k, a in comp.items()}
+    agregar("Incidencias en la inflación anual", "(var. % a/a e incidencias en pp.)",
+            g.incidencias_apiladas(nueva(), rng(m.aa["IPC"]), incs, linea_canasta=cc),
+            {"IPC total": rng(m.aa["IPC"]), **incs}, nota=NOTA_CANASTA)
+
+    d4 = {"IPC total": rng(m.aa["IPC"]), "IPC sin volátiles": rng(m.aa["IPC sin volátiles"])}
+    agregar("IPC total e IPC sin volátiles", "(var. % a/a)",
+            g.lineas_barras(nueva(), d4, linea_canasta=cc, meta=META), d4, nota=NOTA_CANASTA)
+
+    d5 = {"Servicios SV": rng(m.aa["Servicios sin volátiles"]),
+          "Administrados e indexados": rng(m.aa["Servicios_A&I_sv"]),
+          "Resto (exc. A&I)": rng(m.aa["Servicios_ Resto_sv"])}
+    agregar("IPC servicios sin volátiles", "(var. % a/a)", g.lineas_barras(nueva(), d5, linea_canasta=cc), d5,
+            nota=NOTA_CANASTA)
+
+    v = m.vel
+    d6 = {"IPC sin volátiles": rng(v["Velocidad IPC sin volátiles"]),
+          "Bienes SV": rng(v["Velocidad Bienes sin volátiles"]),
+          "Servicios SV": rng(v["Velocidad Servicios sin volátiles"])}
+    agregar("Velocidad del IPC sin volátiles", "(variación trimestral anualizada, %, series desestacionalizadas)",
+            g.lineas_barras(nueva(), d6, meta=META), d6, fuente="Gerencia de Estudios en base a INE y Banco Central "
+            "de Chile", nota=NOTA_VELOCIDAD)
 
     hist = m.d["dif_hist"]
     for a, nombre in [("IPC", "IPC total"), ("IPC sin volátiles", "IPC sin volátiles"),
@@ -395,33 +425,34 @@ def generar_figuras(m: Mes):
         h = hist[hist.agregado == a].pivot(index="mes", columns="estadistico", values="valor")
         dif = ipc.difusion(m.d, a).loc[:p]
         por_anio = lambda y: dif[dif.index.year == y].set_axis(dif[dif.index.year == y].index.month)  # noqa: E731
-        guardar(f"Dif {nombre.removeprefix('IPC ')}", {
-            "Mín 2019-22": h["min"], "Máx 2019-22": h["max"], "Prom. 2019-22": h["prom"],
-            str(p.year - 1): por_anio(p.year - 1), str(p.year): por_anio(p.year)})
-        figs.append(g.difusion(nueva(), t(nombre), h, por_anio(p.year - 1), por_anio(p.year), p.year))
+        agregar(f"Difusión: {nombre}", "(% de productos con var. mensual positiva)",
+                g.difusion(nueva(), h, por_anio(p.year - 1), por_anio(p.year), p.year),
+                {"Mín 2019-22": h["min"], "Máx 2019-22": h["max"], "Prom. 2019-22": h["prom"],
+                 str(p.year - 1): por_anio(p.year - 1), str(p.year): por_anio(p.year)}, fuente="INE",
+                nota="Banda y promedio 2019-2022: difusión de la canasta 2018 (subclases); líneas y puntos: productos "
+                     "de la canasta 2023.")
     return figs
 
 
-# ------------------------------------------------------------------ Excel con los datos
+# ------------------------------------------------------------------ Base_IPC.xlsx
 def _sin_html(x):
     return re.sub(r"<[^>]+>", "", str(x)).replace("&nbsp;", " ") if isinstance(x, str) else x
 
 
 def guardar_base(m: Mes, ruta=BASE_NUEVA, ruta_celdas=BASE_CELDAS):
     """Lo que la minuta deja en Base_IPC.xlsx:
-    * hojas Cuadro 1, Cuadro 2 (como en el PDF) y CBA (costo y variaciones de la Canasta Básica de Alimentos), que
-      se pegan completas desde A1 (libro `ruta`);
+    * hojas Cuadro 1 y Cuadro 2 (como en el PDF) y Velocidad (índices desestacionalizados y velocidad de bienes SV,
+      servicios SV e IPC SV), que se pegan completas desde A1 (libro `ruta`);
     * los índices publicados de los últimos MESES_INDICES meses en las hojas Indices (172 subclases) y Productos
-      (283 productos) de la proyección: solo se reemplazan esas celdas, buscando el mes en la fila 1 y el código en
-      la columna A (libro `ruta_celdas`). Las fórmulas de los meses proyectados siguientes quedan igual y se
-      encadenan al dato efectivo.
+      (283 productos): solo se reemplazan esas celdas, buscando el mes en la fila 1 y el código en la columna A
+      (libro `ruta_celdas`).
     Las demás hojas del libro no se tocan."""
     from openpyxl.styles import Alignment, Font, PatternFill
 
     def encabezado(ws):
         for celda in ws[1]:
-            celda.font = Font(bold=True)
-            celda.fill = PatternFill("solid", start_color="CCEAFF")
+            celda.font = Font(bold=True, color="FFFFFF")
+            celda.fill = PatternFill("solid", start_color="EC0000")
             celda.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
     hojas = {}
@@ -429,11 +460,9 @@ def guardar_base(m: Mes, ruta=BASE_NUEVA, ruta_celdas=BASE_CELDAS):
         enc = [_sin_html(c).replace("\n", " ") for c in filas[0]]
         enc[0] = enc[0] or "Agregado"
         hojas[nombre] = pd.DataFrame([[_sin_html(c) for c in f] for f in filas[1:]], columns=enc)
-    c = m.cba.loc[pd.Period(INICIO_GRAFICOS, "M"):m.p]
-    cba = pd.DataFrame({"CBA ($ por persona)": c, "Var. % m/m": (m.cba / m.cba.shift(1) - 1) * 100,
-                        "Var. % a/a": (m.cba / m.cba.shift(12) - 1) * 100}).loc[c.index]
-    cba.index = cba.index.to_timestamp()
-    hojas["CBA"] = cba.rename_axis("Fecha").reset_index()
+    vel = m.vel.copy()
+    vel.index = vel.index.to_timestamp()
+    hojas["Velocidad"] = vel.rename_axis("Fecha").reset_index()
 
     ruta.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -443,22 +472,22 @@ def guardar_base(m: Mes, ruta=BASE_NUEVA, ruta_celdas=BASE_CELDAS):
                 ws = xl.sheets[hoja]
                 encabezado(ws)
                 ws.freeze_panes = "B2"
-                ws.column_dimensions["A"].width = 14 if hoja == "CBA" else 32
+                ws.column_dimensions["A"].width = 12 if hoja == "Velocidad" else 32
                 for col in ws.iter_cols(min_col=2, max_col=ws.max_column):
                     ws.column_dimensions[col[0].column_letter].width = 16
-                if hoja == "CBA":
+                if hoja == "Velocidad":
                     for fila in ws.iter_rows(min_row=2):
-                        fila[0].number_format = "mmm-yyyy"
-                        fila[1].number_format = "#,##0"
-                        for celda in fila[2:]:
+                        fila[0].number_format = "mmm-yy"
+                        for celda in fila[1:]:
                             celda.number_format = "0.00"
+                    ws.cell(len(df) + 3, 1, NOTA_VELOCIDAD)
 
         # Indices (subclases) y Productos: índice 2023=100 de los últimos meses publicados
         I, sub = m.d["indices"], m.d["subclase_de"]
         meses = [q for q in I.index if q <= m.p][-MESES_INDICES:]
         w = m.d["matriz"]["ponderacion"]
-        sc = pd.DataFrame({cod: (I.loc[meses, g.index] * w[g.index]).sum(axis=1) / w[g.index].sum()
-                           for cod, g in sub.reindex(I.columns).groupby(sub.reindex(I.columns))})
+        sc = pd.DataFrame({cod: (I.loc[meses, g_.index] * w[g_.index]).sum(axis=1) / w[g_.index].sum()
+                           for cod, g_ in sub.reindex(I.columns).groupby(sub.reindex(I.columns))})
         with pd.ExcelWriter(ruta_celdas, engine="openpyxl") as xl:
             for hoja, tabla, cod in [("Indices", sc, "Código subclase"), ("Productos", I.loc[meses], "Código producto")]:
                 df = tabla.round(4).T
@@ -470,20 +499,24 @@ def guardar_base(m: Mes, ruta=BASE_NUEVA, ruta_celdas=BASE_CELDAS):
     return ruta
 
 
-# ------------------------------------------------------------------ PDF
+# ------------------------------------------------------------------ documento PDF (formato Santander)
 E = {
-    "titulo": ParagraphStyle("titulo", fontName="Helvetica-Bold", fontSize=14, leading=18, textColor=AZUL_OXFORD),
-    "fecha": ParagraphStyle("fecha", fontName="Helvetica-Bold", fontSize=10.5, spaceBefore=6),
-    "autor": ParagraphStyle("autor", fontName="Helvetica-Oblique", fontSize=9, spaceBefore=2),
-    "h2": ParagraphStyle("h2", fontName="Helvetica-Bold", fontSize=13, textColor=AZUL_OXFORD, spaceBefore=8,
-                         spaceAfter=6),
-    "cuerpo": ParagraphStyle("cuerpo", fontName="Helvetica", fontSize=10, leading=13.5, alignment=TA_JUSTIFY),
+    "titulo": ParagraphStyle("titulo", fontName="Helvetica-Bold", fontSize=15, leading=19, textColor=ROJO_SANTANDER),
+    "fecha": ParagraphStyle("fecha", fontName="Helvetica-Bold", fontSize=10.5, leading=14, spaceBefore=8),
+    "autor": ParagraphStyle("autor", fontName="Helvetica-Oblique", fontSize=9, leading=12, textColor=GRIS_TEXTO),
+    "h1": ParagraphStyle("h1", fontName="Helvetica-Bold", fontSize=14, leading=18, textColor=ROJO_SANTANDER,
+                         spaceBefore=6, spaceAfter=6),
+    "cuerpo": ParagraphStyle("cuerpo", fontName="Helvetica", fontSize=9.5, leading=13, alignment=TA_JUSTIFY),
     "celda": ParagraphStyle("celda", fontName="Helvetica", fontSize=7.8, leading=9.2),
-    "celda_c": ParagraphStyle("celda_c", fontName="Helvetica-Bold", fontSize=7.8, leading=9.2, alignment=TA_CENTER),
+    "celda_c": ParagraphStyle("celda_c", fontName="Helvetica-Bold", fontSize=7.8, leading=9.2, alignment=TA_CENTER,
+                              textColor=colors.white),
     "caption": ParagraphStyle("caption", fontName="Helvetica", fontSize=9, leading=11, alignment=TA_CENTER,
                               spaceBefore=10, spaceAfter=4),
     "nota": ParagraphStyle("nota", fontName="Helvetica", fontSize=7.3, leading=9, spaceBefore=3,
-                           alignment=TA_JUSTIFY),
+                           alignment=TA_JUSTIFY, textColor=GRIS_TEXTO),
+    "fig": ParagraphStyle("fig", fontName="Helvetica-Bold", fontSize=8.5, leading=10.5),
+    "unidad": ParagraphStyle("unidad", fontName="Helvetica", fontSize=7, leading=9, textColor=GRIS_TEXTO),
+    "fuente": ParagraphStyle("fuente", fontName="Helvetica", fontSize=6.5, leading=8, textColor=GRIS_TEXTO),
 }
 
 
@@ -498,22 +531,30 @@ def tabla_pdf(titulo, filas, nota, ancho, anchos):
                else c for j, c in enumerate(f)] for f in filas[1:]]
     t = Table(datos, colWidths=[ancho * a for a in anchos], repeatRows=1)
     estilo = [("FONT", (0, 0), (-1, -1), "Helvetica", 7.8), ("ALIGN", (1, 1), (-1, -1), "CENTER"),
-              ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LINEABOVE", (0, 0), (-1, 0), 1, colors.black),
-              ("LINEBELOW", (0, 0), (-1, 0), 0.6, colors.black), ("LINEBELOW", (0, -1), (-1, -1), 1, colors.black),
+              ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("BACKGROUND", (0, 0), (-1, 0), ROJO_SANTANDER),
+              ("LINEBELOW", (0, -1), (-1, -1), 0.8, ROJO_SANTANDER),
               ("TOPPADDING", (0, 0), (-1, -1), 1.8), ("BOTTOMPADDING", (0, 0), (-1, -1), 1.8)]
-    estilo += [("BACKGROUND", (0, i), (-1, i), colors.HexColor("#EEEEEE")) for i in range(2, len(datos), 2)]
+    estilo += [("BACKGROUND", (0, i), (-1, i), colors.HexColor("#F2F2F2")) for i in range(2, len(datos), 2)]
     t.setStyle(TableStyle(estilo))
-    return KeepTogether([Paragraph(esc(titulo), E["caption"]), t, Paragraph(esc(nota), E["nota"])])
+    return KeepTogether([Paragraph(f"<b>{esc(titulo)}</b>", E["caption"]), t, Paragraph(esc(nota), E["nota"])])
 
 
-def pares(rutas, ancho):
-    w = ancho / 2 - 0.1 * cm
-    filas = [[Image(str(r), width=w, height=w * 4.6 / 6.6) for r in rutas[i:i + 2]] for i in range(0, len(rutas), 2)]
+def grilla(figs, ancho):
+    """Dos gráficos por fila: 'Gráfico N: título', unidad, imagen y fuente (como la Minuta de Remuneraciones)."""
+    w = ancho / 2 - 0.3 * cm
+
+    def bloque(f):
+        fuente = f"Fuente: {f.fuente}." + (f" {f.nota}" if f.nota else "")
+        return [Paragraph(esc(f"Gráfico {f.num}: {f.titulo}"), E["fig"]), Paragraph(esc(f.unidad), E["unidad"]),
+                Image(str(f.png), width=w, height=w * g.TAM[1] / g.TAM[0]), Paragraph(esc(fuente), E["fuente"])]
+
+    celdas = [bloque(f) for f in figs]
+    filas = [celdas[i:i + 2] for i in range(0, len(celdas), 2)]
     if len(filas[-1]) == 1:
         filas[-1].append("")
     t = Table(filas, colWidths=[ancho / 2] * 2)
-    t.setStyle(TableStyle([("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                           ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+    t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                           ("RIGHTPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 10)]))
     return t
 
 
@@ -525,59 +566,201 @@ def anexo(figs_sub, ancho):
             "mayoría de ponderación de los productos de la subclase. Series: empalme de subclases del Banco "
             "Central (1989-2023) y, desde enero de 2024, índices por subclase del INE base 2023. "
             "Fuente: INE y Banco Central de Chile.")
-    w = ancho * 0.86  # dos subclases por página, también en la primera (con título y nota)
-    h = [PageBreak(), Paragraph("Anexo: gráficos por subclase", E["h2"]), Paragraph(esc(nota), E["nota"])]
+    w = ancho * 0.86
+    h = [PageBreak(), Paragraph("Anexo: gráficos por subclase", E["h1"]), Paragraph(esc(nota), E["nota"])]
     h += [Image(str(r), width=w, height=w * 6.4 / 10, hAlign="CENTER") for r in figs_sub]
     return h
 
 
 def armar_pdf(m: Mes, figs, ruta, figs_sub=()):
-    izq, der = 2 * cm, 1.84 * cm
+    from reportlab.platypus import Spacer
+    izq = der = 2 * cm
     ancho = letter[0] - izq - der
 
     def pagina(canvas, doc):
         canvas.saveState()
-        canvas.setFont("Helvetica", 9)
-        canvas.drawCentredString(letter[0] / 2, 1.5 * cm, str(doc.page))
-        canvas.setFillColor(colors.gray)
-        canvas.setFont("Helvetica", 8.5)
-        canvas.drawString(izq, 1.5 * cm, AUTOR)
+        canvas.setStrokeColor(ROJO_SANTANDER)
+        canvas.setLineWidth(2)
+        canvas.line(izq, letter[1] - 1.4 * cm, letter[0] - der, letter[1] - 1.4 * cm)
+        canvas.setFont("Helvetica", 8)
+        canvas.setFillColor(GRIS_TEXTO)
+        canvas.drawString(izq, 1.3 * cm, f"Minuta IPC {mes_largo(m.p)} {m.p.year} | {AUTOR}")
+        canvas.setFillColor(colors.black)
+        canvas.drawCentredString(letter[0] / 2, 1.3 * cm, str(doc.page))
         canvas.restoreState()
 
     doc = SimpleDocTemplate(str(ruta), pagesize=letter, leftMargin=izq, rightMargin=der, topMargin=2.2 * cm,
-                            bottomMargin=2.3 * cm, title=f"Minuta IPC {mes_largo(m.p)} {m.p.year}", author=AUTOR)
+                            bottomMargin=2.2 * cm, title=f"Minuta IPC {mes_largo(m.p)} {m.p.year}", author=AUTOR)
     hoy = dt.date.today()
-    nota_graf = ("Las series hasta diciembre de 2023 corresponden a los agregados empalmados del Banco Central "
-                 "(canasta 2018); desde enero de 2024, a la canasta 2023=100 del INE con variaciones anuales "
-                 "respecto de la serie referencial 2023. La línea punteada marca el cambio de canasta.")
-    nota_dif = ("La banda y el promedio 2019-2022 corresponden a la difusión de la canasta 2018 (subclases); "
-                "las líneas y puntos, a los productos de la canasta 2023.")
+    resultados = destacados(m)
     h = [
-        Paragraph(titulo(m), E["titulo"]),
+        Paragraph(esc(titulo(m)), E["titulo"]),
         Paragraph(f"{hoy.day} de {MESES_LARGOS[hoy.month - 1]} de {hoy.year}", E["fecha"]),
-        Paragraph(f"Autor: {AUTOR}", E["autor"]),
-        HRFlowable(width="100%", thickness=0.5, color=colors.black, spaceBefore=4, spaceAfter=2),
-        Paragraph("Destacados", E["h2"]),
-        ListFlowable([ListItem(Paragraph(esc(x), E["cuerpo"]), leftIndent=12) for x in destacados(m)],
-                     bulletType="bullet", start="•", leftIndent=12, bulletFontSize=9),
+        Paragraph(f"Autor: {AUTOR}", E["autor"]), Spacer(1, 4),
+        HRFlowable(width="100%", thickness=1.2, color=ROJO_SANTANDER, spaceAfter=8),
+        Paragraph("Principales resultados", E["h1"]),
+        ListFlowable([ListItem(Paragraph(esc(x), E["cuerpo"]), value="■", bulletColor=ROJO_SANTANDER,
+                               bulletFontSize=7) for x in resultados],
+                     bulletType="bullet", start="■", leftIndent=14, bulletOffsetY=-1),
         PageBreak(),
-        Paragraph("Cuadros", E["h2"]),
+        Paragraph("Cuadros", E["h1"]),
         tabla_pdf(*cuadro_agregados(m), ancho, [0.27, 0.09, 0.09, 0.09, 0.1, 0.09, 0.09, 0.09]),
         tabla_pdf(*cuadro_productos(m), ancho, [0.22, 0.48, 0.1, 0.1, 0.1]),
         PageBreak(),
-        Paragraph("Gráficos", E["h2"]),
-        pares(figs[0:4], ancho),
-        Paragraph(nota_graf, E["nota"]),
+        Paragraph("Gráficos", E["h1"]), grilla(figs[:6], ancho),
         PageBreak(),
-        pares(figs[4:7], ancho),
-        PageBreak(),
-        Paragraph("Difusión inflacionaria", E["h2"]),
-        pares(figs[7:15], ancho),
-        Paragraph(nota_dif, E["nota"]),
+        Paragraph("Difusión inflacionaria", E["h1"]), grilla(figs[6:], ancho),
     ]
     if figs_sub:
         h += anexo(figs_sub, ancho)
-    doc.build(h, onFirstPage=pagina, onLaterPages=pagina)
+    try:
+        doc.build(h, onFirstPage=pagina, onLaterPages=pagina)
+    except PermissionError:
+        sys.exit(f"No pude guardar {ruta}: está abierto. Ciérralo y vuelve a correr.")
+    return ruta
+
+
+# ------------------------------------------------------------------ presentación (formato_graficos.py)
+def _importar_formato():
+    """formato_graficos.py: variable FORMATO_GRAFICOS_DIR, carpeta formato/ del repositorio o el Manual de Estilo
+    de SharePoint (<...>\\General\\00_Administrativos\\Manual de Estilo), subiendo desde esta carpeta."""
+    import os
+    candidatos = [Path(os.environ["FORMATO_GRAFICOS_DIR"])] if os.environ.get("FORMATO_GRAFICOS_DIR") else []
+    for p in [CODE, *CODE.parents]:
+        candidatos += [p / "formato"] + [p / adm / "Manual de Estilo" for adm in MANUAL_ESTILO]
+    carpeta = next((c for c in candidatos if (c / "formato_graficos.py").is_file()), None)
+    if carpeta is None:
+        return None
+    sys.path.insert(0, str(carpeta))
+    import formato_graficos
+    print(f"  Formato: {carpeta / 'formato_graficos.py'}")
+    return formato_graficos
+
+
+def _partes_negrita(texto):
+    """'<b>a</b> b' -> [('a', True), (' b', False)] (sin otras marcas HTML)."""
+    texto = texto.replace("&nbsp;", " ")
+    return [(t, i % 2 == 1) for i, t in enumerate(re.split(r"</?b>", texto)) if t]
+
+
+def presentacion(m: Mes, figs):
+    """Portada, principales resultados, Cuadros 1 y 2 (tablas nativas) y los gráficos de la minuta, dos por lámina
+    (sin anexo), con la plantilla de formato_graficos.py."""
+    fg = _importar_formato()
+    if fg is None:
+        print("  Aviso: no encontré formato_graficos.py (formato/ o Manual de Estilo): no se genera la presentación.\n"
+              "     Para indicar la carpeta: variable FORMATO_GRAFICOS_DIR.")
+        return None
+    from pptx.dml.color import RGBColor
+    from pptx.oxml.ns import qn
+    from pptx.util import Cm, Pt
+
+    p = m.p
+    prs = fg.nueva_presentacion()
+    n = [1]
+    pie_texto = f"Minuta IPC {mes_largo(p)} {p.year}  |  {AUTOR}"
+    gris = getattr(fg, "GRIS_TEXTO", (89, 89, 89))
+    letra = fg.tipografia("fuente")
+
+    def lamina(titulo_lam):
+        n[0] += 1
+        return fg.lamina(prs, titulo_lam, n[0], pie_texto=pie_texto)
+
+    hoy = dt.date.today()
+    fg.portada(prs, "Inflación (IPC)", f"{mes_largo(p).capitalize()} {p.year}", autor=AUTOR,
+               fecha=f"{hoy.day:02d} de {MESES_LARGOS[hoy.month - 1]} de {hoy.year}")
+
+    # principales resultados: tantas láminas como haga falta (~1.300 caracteres por lámina)
+    grupos, actual, largo = [], [], 0
+    for b in destacados(m):
+        n_car = len(re.sub(r"<[^>]+>", "", b))
+        if actual and largo + n_car > 1300:
+            grupos.append(actual)
+            actual, largo = [], 0
+        actual.append(b)
+        largo += n_car
+    grupos.append(actual)
+    for k, grupo in enumerate(grupos):
+        lam = lamina("Principales resultados" + (" (cont.)" if k else ""))
+        tf = lam.shapes.add_textbox(Cm(1.5), Cm(2.6), Cm(30.8), Cm(15)).text_frame
+        tf.word_wrap = True
+        for i, texto in enumerate(grupo):
+            par = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+            par.space_after = Pt(8)
+            pPr = par._p.get_or_add_pPr()
+            pPr.set("marL", str(Cm(0.6)))
+            pPr.set("indent", str(-Cm(0.6)))
+            clr = pPr.makeelement(qn("a:buClr"), {})
+            clr.append(clr.makeelement(qn("a:srgbClr"), {"val": "EC0000"}))
+            pPr.append(clr)
+            pPr.append(pPr.makeelement(qn("a:buFont"), {"typeface": "Arial"}))
+            pPr.append(pPr.makeelement(qn("a:buChar"), {"char": "■"}))
+            for parte, negrita in _partes_negrita(texto):
+                run = par.add_run()
+                run.text = parte
+                run.font.bold = negrita
+                run.font.name = letra
+                run.font.size = Pt(13)
+                run.font.color.rgb = RGBColor(*gris)
+
+    # cuadros (tablas nativas)
+    for (tit, filas, nota), anchos in [(cuadro_agregados(m), [7.0] + [3.4] * 7),
+                                       (cuadro_productos(m), [7.0, 13.6, 3.4, 3.4, 3.4])]:
+        lam = lamina(re.sub(r"^Cuadro \d+: ", "", tit).rstrip(".") if len(filas) > 17
+                     else "15 productos con mayor incidencia en el IPC del mes")
+        alto_fila = min(0.66, 13.2 / len(filas))
+        tabla = lam.shapes.add_table(len(filas), len(filas[0]), Cm(1.5), Cm(2.7), Cm(sum(anchos)),
+                                     Cm(alto_fila) * len(filas)).table
+        for j, a in enumerate(anchos):
+            tabla.columns[j].width = Cm(a)
+        for i, fila in enumerate(filas):
+            negrita_fila = "<b>" in str(fila[0])
+            for j, texto in enumerate(fila):
+                celda = tabla.cell(i, j)
+                celda.text = _sin_html(str(texto)).replace("\n", " ") if i == 0 else _sin_html(str(texto))
+                celda.margin_top = celda.margin_bottom = 0
+                celda.fill.solid()
+                celda.fill.fore_color.rgb = (RGBColor(0xEC, 0, 0) if i == 0 else
+                                             RGBColor(0xF2, 0xF2, 0xF2) if i % 2 == 0 else RGBColor(255, 255, 255))
+                for par in celda.text_frame.paragraphs:
+                    par.alignment = 1 if (j == 0 or (j == 1 and len(anchos) == 5)) and i else 2
+                    for run in par.runs:
+                        run.font.size = Pt(10 if i == 0 else 9)
+                        run.font.bold = i == 0 or negrita_fila
+                        run.font.name = letra
+                        run.font.color.rgb = RGBColor(255, 255, 255) if i == 0 else RGBColor(0, 0, 0)
+            tabla.rows[i].height = Cm(alto_fila)
+        nota_txt = re.sub(r"^Nota: |\s*Fuente: .*$", "", nota)
+        fuente = re.search(r"Fuente: (.*?)\.?$", nota)
+        fg.pie(lam, Cm(1.5), Cm(2.8) + Cm(alto_fila) * len(filas), Cm(30.8),
+               fuente.group(1) if fuente else "INE", nota_txt or None, h=Cm(1.4))
+
+    # gráficos: dos por lámina
+    titulos = {1: "Inflación total y agregados", 3: "Incidencias e IPC sin volátiles",
+               5: "Servicios sin volátiles y velocidad"}
+    for k in range(0, len(figs), 2):
+        par_f = figs[k:k + 2]
+        lam = lamina(titulos.get(par_f[0].num, "Difusión inflacionaria"))
+        for f, x in zip(par_f, (Cm(1.5), Cm(17.6))):
+            fg._caja_texto(lam, f"Gráfico {f.num}: {f.titulo}", x, Cm(2.5), Cm(15), Cm(0.9),
+                           fg.tipografia("titulo"), 13, negrita=True)
+            fg._caja_texto(lam, f.unidad, x, Cm(3.3), Cm(15), Cm(0.7), letra, 10, color=gris)
+            lam.shapes.add_picture(str(f.png), x, Cm(4.1), width=Cm(15))
+            fg.pie(lam, x, Cm(4.1) + Cm(15 * g.TAM[1] / g.TAM[0]) + Cm(0.1), Cm(15), f.fuente, f.nota, h=Cm(1.6))
+
+    ruta = SALIDA / f"Presentación_IPC_{mes_largo(p)}_{p.year}.pptx"
+    try:
+        prs.save(ruta)
+    except PermissionError:
+        sys.exit(f"No pude guardar {ruta}: está abierta. Ciérrala y vuelve a correr.")
+    print(f"Presentación: {ruta} ({n[0]} láminas)")
+    try:
+        pdf = fg.exportar_pdf(ruta)
+        if pdf:
+            print(f"PDF de la presentación: {pdf}")
+    except Exception as e:  # noqa: BLE001
+        print(f"Aviso: no pude exportar el PDF de la presentación ({e}); el PPTX quedó listo.")
+    return ruta
 
 
 def main():
@@ -585,22 +768,24 @@ def main():
     ap.add_argument("--sin-descarga", action="store_true", help="usar los Excel ya guardados en Inputs/INE/")
     ap.add_argument("--mes", help="mes del reporte AAAA-MM (por defecto, el último publicado)")
     ap.add_argument("--sin-anexo", action="store_true", help="omitir el anexo de gráficos por subclase")
+    ap.add_argument("--sin-presentacion", action="store_true", help="no generar la presentación")
     ap.add_argument("--via-excel", action="store_true",
                     help="cortafuego: Excel (oculto) descarga y corre todo (automático si Python no tiene internet "
                          "y existe Lanzador_IPC.xlsm)")
     ap.add_argument("--desde-macro", action="store_true",
                     help="sin red: usa lo que descargó la macro de Excel; la macro pega en Base_IPC.xlsx")
-    args = ap.parse_args()
+    args, _ = ap.parse_known_args()   # parse_known_args: Spyder agrega sus propios argumentos
     cortafuego.escribir_manifiesto(MANIFIESTO, [("INE", url, f"Inputs\\INE\\{nombre}")
                                                 for nombre, url in ipc.ARCHIVOS.items()])
-    faltan = [f for f in ("matriz_productos.csv", "historico_bcch_indices.csv", "pesos_canasta_2018.csv",
-                          "difusion_historica.csv", "ipc_base2018_alimentos.csv", "subclases_bcch_1989_2023.csv")
-              if not (INSUMOS / f).is_file()]
+    requeridos = ["matriz_productos.csv", "historico_bcch_indices.csv", "pesos_canasta_2018.csv",
+                  "difusion_historica.csv"] + ([] if args.sin_anexo else ["subclases_bcch_1989_2023.csv"])
+    faltan = [f for f in requeridos if not (INSUMOS / f).is_file()]
     if faltan:
         sys.exit(f"Faltan insumos en {INSUMOS}:\n    " + "\n    ".join(faltan))
     if not (args.sin_descarga or args.desde_macro) and cortafuego.usar_excel(
             PROYECTO, next(iter(ipc.ARCHIVOS.values())), args.via_excel):
-        extra = (["--mes", args.mes] if args.mes else []) + (["--sin-anexo"] if args.sin_anexo else [])
+        extra = ((["--mes", args.mes] if args.mes else []) + (["--sin-anexo"] if args.sin_anexo else [])
+                 + (["--sin-presentacion"] if args.sin_presentacion else []))
         cortafuego.correr_via_excel(PROYECTO, Path(__file__).name, extra)
         return
     if not (args.sin_descarga or args.desde_macro):
@@ -619,14 +804,14 @@ def main():
         figs_sub = anexo_subclases.generar(FIGURAS / "subclases", DATOS, INSUMOS, d["general_ine"]["indice"], p,
                                            ruta_excel=SUBCLASES_XLSX)
     SALIDA.mkdir(parents=True, exist_ok=True)
-    ruta = SALIDA / f"Minuta IPC {mes_largo(p)} {p.year}.pdf"
-    armar_pdf(m, figs, ruta, figs_sub)
-    print(f"Listo: {ruta}")
+    print(f"Minuta: {armar_pdf(m, figs, SALIDA / f'Minuta_IPC_{mes_largo(p)}_{p.year}.pdf', figs_sub)}")
+    if not args.sin_presentacion:
+        presentacion(m, figs)
     if guardar_base(m):
         if args.desde_macro:                       # la macro de Excel pega en Base_IPC.xlsx
             cortafuego.dejar_para_la_macro(PROYECTO, [(BASE_NUEVA, BASE_XLSX, "hojas"),
                                                       (BASE_CELDAS, BASE_XLSX, "celdas")])
-            print(f"Cuadros, CBA e índices en {BASE_NUEVA.parent} (la macro los pega en {BASE_XLSX})")
+            print(f"Cuadros, velocidad e índices en {BASE_NUEVA.parent} (la macro los pega en {BASE_XLSX})")
         else:
             cortafuego.actualizar_libro(BASE_NUEVA, BASE_XLSX)
             cortafuego.actualizar_celdas(BASE_CELDAS, BASE_XLSX)

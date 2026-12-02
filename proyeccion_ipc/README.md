@@ -11,7 +11,7 @@ muestra y genera un Excel autocontenido con fórmulas y un reporte HTML (formato
 | `Inputs/INE/` | Excel del INE (`ipc_base2023.xlsx`, `ipc_referencial_2023.xlsx`, `analiticos_base2023.xlsx`); se reemplazan en cada corrida. |
 | `Inputs/BDE/` | Series de la BDE (`bde_mensual.csv`, `bde_diario.csv`, `catalogo_bde.csv`); se reemplazan en cada corrida. |
 | `Inputs/Supermercados/` | Fotos diarias de precios online (Jumbo, Santa Isabel, Tottus) de 34 productos de alimentos del IPC; se acumulan y se versionan en git. |
-| `Outputs/` | `Proyeccion_IPC_Chile_modelos.html` y `tablas/` (CSV). El Excel se pega en `minuta_ipc/Outputs/Base_IPC.xlsx`, compartido con la Minuta IPC. |
+| `Outputs/` | `Base_Proyecciones_IPC.xlsx` (libro de trabajo), `Proyeccion_IPC_completo.xlsx`, `Proyeccion_IPC_Chile_modelos.html` y `tablas/` (CSV). |
 
 ```bash
 cd proyeccion_ipc/Code
@@ -36,18 +36,18 @@ Igual que en la minuta IMCE: una vez por computador y nunca dentro del script. A
 También acepta la variable `BCCH_API_token`, o usuario y clave de la API en `BCCH_USER` y `BCCH_PASS`. Si el BCCh
 rechaza la credencial, el script dice de dónde la tomó y cómo corregirla, sin mostrarla.
 
-## Dónde está Base_IPC.xlsx
+## Libros: Base_Proyecciones_IPC.xlsx y Base_IPC.xlsx
 
-El libro de trabajo es `Outputs/Base_IPC.xlsx` de la carpeta de la Minuta IPC (la que tiene `Code/minuta_ipc.py`).
-El script la busca sin rutas de usuario, en este orden:
+- **`Outputs/Base_Proyecciones_IPC.xlsx`** (este proyecto) es el libro de trabajo de la proyección: las hojas de datos
+  y fórmulas del IPC, la proyección central y `Resultados_Modelo_B`, `Velocidad` y `Perfil_Agregados` (copiada una vez
+  desde `Base_IPC.xlsx`). Nunca se reemplaza; ver "Hojas" más abajo.
+- **`Base_IPC.xlsx`** es la base de la Minuta IPC, **sin proyecciones**. `python proyeccion_ipc.py --crear-base-ipc`
+  (una vez) le deja las hojas de datos y fórmulas con columnas hasta dic-2027 y borra las de proyección y la CBA;
+  después la mantiene la minuta.
 
-1. la variable de entorno `MINUTA_IPC_DIR`, si existe;
-2. una carpeta hermana de la proyección (`minuta_ipc`, `IPC` u otro nombre);
-3. subiendo desde la carpeta de la proyección, `10_Bases y Analisis/Local/IPC` (en SharePoint: la proyección en
-   `General/03_Personales/CV/Proyecciones IPC` y la minuta en `General/10_Bases y Analisis/Local/IPC`).
-
-El lanzador `Lanzador_IPC.xlsm` se busca en las mismas carpetas. Al inicio de cada corrida el script muestra qué
-`Base_IPC.xlsx` va a usar. `BASE_IPC` fija directamente la ruta del libro.
+La carpeta de la minuta (la que tiene `Code/minuta_ipc.py`) se busca sin rutas de usuario: `MINUTA_IPC_DIR`, una
+carpeta hermana, o subiendo hasta `10_Bases y Analisis/Local/IPC` (en SharePoint: la proyección en
+`General/03_Personales/CV/Proyecciones IPC`). El lanzador `Lanzador_IPC.xlsm` se busca en las mismas carpetas.
 
 ## Si el cortafuego no deja correr las descargas: Lanzador_IPC.xlsm
 
@@ -61,13 +61,12 @@ mismo de la Minuta IPC (macro `minuta_ipc/Code/LanzadorIPC.bas`, con `Actualizar
 2. **Cada mes, desde VS Code o Spyder:** `python Code/proyeccion_ipc.py`. Si Python no tiene internet, el script
    abre Excel oculto con el lanzador; la macro descarga lo listado en `Inputs/descargas_macro.csv` (IPC del INE,
    series de la BDE si existen `BCCH_USER` y `BCCH_PASS`, y búsquedas de supermercados), vuelve a correr el script
-   con `--desde-macro` (log en `Outputs/temporal/log_macro.txt`) y pega los resultados en `Base_IPC.xlsx`. Para
+   con `--desde-macro` (log en `Outputs/temporal/log_macro.txt`) y pega los resultados en `Base_Proyecciones_IPC.xlsx`. Para
    forzarlo: `--via-excel`. Requiere `pywin32` (viene con Anaconda). También se puede abrir el lanzador y correr
    `ActualizarProyeccionIPC` (o un botón asignado a esa macro).
-3. **Pegado en `Base_IPC.xlsx`:** se guarda un respaldo en `minuta_ipc/Outputs/respaldo/` y se pega cada hoja del
+3. **Pegado en `Base_Proyecciones_IPC.xlsx`:** se guarda un respaldo en `Outputs/respaldo/` y se pega cada hoja del
    script (fórmulas, valores y formatos desde A1; se vacían las filas que sobran). Las hojas de la minuta, las hojas
-   propias y las columnas a la derecha de lo que escribe el script no se tocan. Si `Base_IPC.xlsx` no existe pero sí
-   el libro antiguo `Outputs/IPC_Chile_Proyecciones.xlsx`, se parte de este (con sus hojas propias).
+   propias y las columnas a la derecha de lo que escribe el script no se tocan.
 4. Variable opcional `PYTHON_IPC`: ruta de `python.exe` para el botón, si no está en las ubicaciones habituales de
    Anaconda.
 
@@ -79,7 +78,7 @@ script (`ENAP_INFORMES`): se agrega una fila por informe semanal.
 
 **Proyección central = Modelo A con nowcast de combustibles.** Se reparte entre las 172 subclases (variación relativa
 del Modelo B dentro de cada bloque más una constante por bloque, con gasolina, diésel y parafina fijas en su nowcast),
-de modo que los agregados de `Base_IPC.xlsx` replican exactamente el Modelo A.
+de modo que los agregados de `Base_Proyecciones_IPC.xlsx` replican exactamente el Modelo A.
 
 - **Modelo A (agregados, central)**: 11 bloques de la partición sin volátiles / volátiles
   (Carlomagno, Fornero y Sansone), con cuatro ecuaciones por bloque ancladas a las expectativas: estacional, AR, con
@@ -90,20 +89,17 @@ de modo que los agregados de `Base_IPC.xlsx` replican exactamente el Modelo A.
 - **Nowcast**: precio diario de gasolina y diésel reconstruido con los informes semanales de ENAP (tabla
   `ENAP_INFORMES` al inicio del script; agregar cada informe nuevo) y el escenario vigente (`ENAP_ESCENARIOS`): techo legal de la Ley 21.857 hasta el 7-abr-2027.
 
-## Hojas de la proyección en `Base_IPC.xlsx`
+## Hojas de Base_Proyecciones_IPC.xlsx
 
-**Cada mes la proyección pega en `Base_IPC.xlsx` solo las hojas con datos y supuestos** (lista `HOJAS_MENSUALES`):
-`Resumen_Proyecciones`, `Proy_mm`, `Nowcast_ENAP`, `Supermercados` y `Macro_BDE`. Las demás son fórmulas que se
-nutren de ellas: `Indices` (proyección = índice anterior × (1 + `Proy_mm`)), `Productos` (índice anterior × variación de
-su subclase), `Agregados`, `Var_mm`, `Var_12m`, `Incidencias`, `Difusion`, `Var_mm_subclases`, `Subclases` y `Matriz`.
-Para que no dependan del mes, `Proy_mm` tiene las mismas columnas que `Indices` (2018-01 a 2027-12): en los meses
-publicados trae la variación efectiva y en los proyectados el supuesto; el último IPC efectivo está bajo la tabla de
-`Proy_mm`. Los meses publicados de `Indices` y `Productos` los escribe la Minuta IPC el día 8.
-
-Todas las hojas de fórmulas (`HOJAS_BASE`) se pegan solo la primera vez, si `Base_IPC.xlsx` no tiene la estructura
-vigente (el script lo revisa solo) o con `python proyeccion_ipc.py --rehacer-base` (p. ej. al extender el horizonte).
-El libro completo de cada corrida (con `LEEME`, `Resumen`, `Modelo_agregados`, `Incidencias_bloques_A`, `Evaluacion`,
-`Test_DM` y `Fuentes`) queda en `Outputs/Proyeccion_IPC_completo.xlsx`.
+**Cada mes se pegan solo las hojas con datos y supuestos** (`HOJAS_MENSUALES`): `Velocidad`, `Resumen_Proyecciones`,
+`Proy_mm` (proyección central: Modelo A), `Nowcast_ENAP`, `Resultados_Modelo_B` (Modelo B como referencia: m/m y 12m
+de los agregados, m/m por subclase y resumen anual), `Supermercados` y `Macro_BDE`; y se escriben celda a celda los
+meses publicados de `Indices` y `Productos`. Las demás son fórmulas que se nutren de ellas: `Indices` (proyección =
+índice anterior × (1 + `Proy_mm`)), `Productos`, `Agregados`, `Var_mm`, `Var_12m`, `Incidencias`, `Difusion`,
+`Var_mm_subclases`, `Subclases` y `Matriz`. `Proy_mm` tiene las mismas columnas que `Indices` (2018-01 a 2027-12).
+Todas las hojas se pegan solo la primera vez, si el libro no tiene la estructura vigente o con `--rehacer-base`.
+El libro completo de cada corrida (con `LEEME`, `Resumen`, `Modelo_agregados`, `Evaluacion`, `Test_DM`...) queda en
+`Outputs/Proyeccion_IPC_completo.xlsx`.
 
 Detalle de las hojas (la hoja `Perfil_Agregados` del libro es propia: el script no la toca):
 
