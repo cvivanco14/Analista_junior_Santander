@@ -3,7 +3,7 @@
 - Trabajar y hacer push directamente en `main` (no crear ramas ni PRs salvo que se pida).
 - Cada minuta/proyecto va en su propia carpeta con `Code/`, `Inputs/` y `Outputs/`, rutas
   relativas al script con `Path(__file__)` (nada de rutas por usuario de Windows/OneDrive).
-- La Minuta IPC vive en `minuta_ipc/` (script principal: `minuta_ipc/Code/minuta_ipc.py`). Formato Santander (autor Gerencia de Estudios): PDF y presentación. Su base `minuta_ipc/Outputs/Base_IPC.xlsx` no tiene proyecciones; la minuta pega Cuadro 1, Cuadro 2 y Velocidad y escribe los meses publicados en Indices y Productos (nunca reemplaza el libro).
+- La Minuta IPC vive en `minuta_ipc/` (script principal: `minuta_ipc/Code/minuta_ipc.py`). Formato Santander (autor Gerencia de Estudios): PDF y presentación. Su base `minuta_ipc/Outputs/Base_IPC.xlsx` no tiene proyecciones; la minuta pega Cuadro 1, Cuadro 2, Velocidad, Indices_SA (X-13 con calendario chileno, `desestacionalizacion.py`) y Agregados_SA, y escribe los meses publicados en Indices y Productos (nunca reemplaza el libro).
 - Cortafuego: `minuta_ipc/Code/LanzadorIPC.bas` es la macro del lanzador `Lanzador_IPC.xlsm` (común a minuta y proyección); los scripts lo abren en Excel oculto si Python no tiene internet (`--via-excel` / `--desde-macro`).
 - La Minuta de Remuneraciones vive en `remuneraciones/` (un solo script: `remuneraciones/Code/minuta_remuneraciones.py`, que también descarga los datos).
 - La Minuta IMCE vive en `imce/` (lanzador `imce/run_minuta_imce.py`; scripts `imce/Code/minuta_imce.py` y `datos_imce.py`).

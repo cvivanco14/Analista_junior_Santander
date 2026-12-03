@@ -31,6 +31,7 @@ import re
 import sys
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY
@@ -60,6 +61,7 @@ sys.path.insert(0, str(CODE))    # para importar los módulos hermanos aunque se
 
 import anexo_subclases  # noqa: E402
 import cortafuego  # noqa: E402
+import desestacionalizacion  # noqa: E402
 import graficos_ipc as g  # noqa: E402
 import ipc  # noqa: E402
 
@@ -458,7 +460,80 @@ def formulas_velocidad(ws, n):
             celda.number_format = "0.00"
 
 
-def guardar_base(m: Mes, ruta=BASE_NUEVA, ruta_celdas=BASE_CELDAS):
+def _leer_hoja(ws):
+    """Encabezado (fila 1) y filas de una hoja de Base_IPC.xlsx (openpyxl)."""
+    filas = list(ws.iter_rows())
+    return filas[0], filas[1:]
+
+
+def hojas_sa(m: Mes, sc_nuevos: pd.DataFrame, wb_destino, log=print):
+    """Agrega al libro de resultados las hojas Indices_SA (índices por subclase desestacionalizados con X-13 y
+    calendario chileno, mismo diseño que Indices) y Agregados_SA (las fórmulas de Agregados de Base_IPC.xlsx apuntando
+    a Indices_SA, con los ponderadores de Subclases). Usa la historia de Indices de Base_IPC.xlsx (desde 2018) más
+    los meses recién publicados."""
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill
+    if not BASE_XLSX.exists():
+        log("Aviso: no existe Base_IPC.xlsx; no se arman Indices_SA ni Agregados_SA.")
+        return
+    base = openpyxl.load_workbook(BASE_XLSX)
+    if not {"Indices", "Agregados"} <= set(base.sheetnames):
+        log("Aviso: Base_IPC.xlsx no tiene las hojas Indices y Agregados; no se arman Indices_SA ni Agregados_SA.")
+        return
+    cab, filas = _leer_hoja(base["Indices"])
+    clave = lambda v: v.strftime("%Y-%m") if hasattr(v, "strftime") else str(v)  # noqa: E731
+    meses = {j: pd.Period(clave(c.value), "M") for j, c in enumerate(cab) if j >= 2 and c.value is not None}
+    datos = {}
+    for f in filas:
+        cod = f[0].value
+        if cod is None or str(cod).strip() == "":
+            continue
+        datos[str(cod).strip()] = pd.Series({p: f[j].value for j, p in meses.items()
+                                             if isinstance(f[j].value, (int, float))}, dtype=float)
+    hist = pd.DataFrame(datos).sort_index()
+    hist = hist.combine_first(sc_nuevos) if hist.empty else sc_nuevos.combine_first(hist)
+    hist = hist.loc[:m.p].dropna(how="all")
+    sa, metodo = desestacionalizacion.indices_sa(hist, INPUTS, log)
+    if sa is None:
+        return
+    rojo, blanco = PatternFill("solid", fgColor="EC0000"), Font(bold=True, color="FFFFFF")
+
+    ws = wb_destino.create_sheet("Indices_SA")
+    for j, c in enumerate(cab, start=1):
+        d = ws.cell(1, j, c.value)
+        d.number_format, d.fill, d.font = c.number_format, rojo, blanco
+    for i, f in enumerate(filas, start=2):
+        cod = str(f[0].value).strip() if f[0].value is not None else ""
+        if not cod:
+            continue
+        ws.cell(i, 1, f[0].value)
+        ws.cell(i, 2, f[1].value)
+        if cod in sa.columns:
+            for j, p in meses.items():
+                v = sa[cod].get(p)
+                if v is not None and np.isfinite(v):
+                    ws.cell(i, j + 1, round(float(v), 4))
+    n = len(filas) + 3
+    ws.cell(n, 1, "Desestacionalización: X-13ARIMA-SEATS por subclase (log, ARIMA automático, outliers) con "
+                  "regresores de calendario chileno (días hábiles y Semana Santa). Método por subclase: "
+                  + "; ".join(f"{k}: {v}" for k, v in metodo.value_counts().items()) + ".")
+    ws.freeze_panes = "C2"
+
+    wa = wb_destino.create_sheet("Agregados_SA")
+    for fila in base["Agregados"].iter_rows():
+        for c in fila:
+            v = c.value
+            if isinstance(v, str) and v.startswith("="):
+                v = v.replace("Indices!", "Indices_SA!")
+            d = wa.cell(c.row, c.column, v)
+            d.number_format = c.number_format
+            if c.row == 1:
+                d.fill, d.font = rojo, blanco
+    wa.freeze_panes = "C2"
+    log(f"Indices_SA y Agregados_SA listos ({len(sa.columns)} subclases).")
+
+
+def guardar_base(m: Mes, ruta=BASE_NUEVA, ruta_celdas=BASE_CELDAS, con_x13=True):
     """Lo que la minuta deja en Base_IPC.xlsx:
     * hojas Cuadro 1 y Cuadro 2 (como en el PDF) y Velocidad (desde ene-2014: índices desestacionalizados de bienes
       SV, servicios SV e IPC SV, y su velocidad y var. m/m como fórmulas), que se pegan desde A1 (libro `ruta`);
@@ -509,6 +584,11 @@ def guardar_base(m: Mes, ruta=BASE_NUEVA, ruta_celdas=BASE_CELDAS):
                 df = tabla.round(4).T
                 df.columns = [q.strftime("%Y-%m") for q in df.columns]
                 df.rename_axis(cod).reset_index().to_excel(xl, sheet_name=hoja, index=False)
+        if con_x13:                       # Indices_SA y Agregados_SA (X-13 con calendario chileno)
+            import openpyxl
+            wb = openpyxl.load_workbook(ruta)
+            hojas_sa(m, sc, wb)
+            wb.save(ruta)
     except PermissionError:
         print(f"Aviso: no pude guardar {ruta}. Ciérralo y vuelve a correr.")
         return None
@@ -811,6 +891,8 @@ def main():
     ap.add_argument("--mes", help="mes del reporte AAAA-MM (por defecto, el último publicado)")
     ap.add_argument("--sin-anexo", action="store_true", help="omitir el anexo de gráficos por subclase")
     ap.add_argument("--sin-presentacion", action="store_true", help="no generar la presentación")
+    ap.add_argument("--sin-x13", action="store_true",
+                    help="no actualizar Indices_SA ni Agregados_SA (desestacionalización X-13, ~2-3 minutos)")
     ap.add_argument("--via-excel", action="store_true",
                     help="cortafuego: Excel (oculto) descarga y corre todo (automático si Python no tiene internet "
                          "y existe Lanzador_IPC.xlsm)")
@@ -827,7 +909,8 @@ def main():
     if not (args.sin_descarga or args.desde_macro) and cortafuego.usar_excel(
             PROYECTO, next(iter(ipc.ARCHIVOS.values())), args.via_excel):
         extra = ((["--mes", args.mes] if args.mes else []) + (["--sin-anexo"] if args.sin_anexo else [])
-                 + (["--sin-presentacion"] if args.sin_presentacion else []))
+                 + (["--sin-presentacion"] if args.sin_presentacion else [])
+                 + (["--sin-x13"] if args.sin_x13 else []))
         cortafuego.correr_via_excel(PROYECTO, Path(__file__).name, extra)
         return
     if not (args.sin_descarga or args.desde_macro):
@@ -850,7 +933,7 @@ def main():
     print(f"Minuta: {armar_pdf(m, figs, SALIDA / f'Minuta_IPC_{mes_largo(p)}_{p.year}.pdf', figs_sub)}")
     if not args.sin_presentacion:
         presentacion(m, figs)
-    if guardar_base(m):
+    if guardar_base(m, con_x13=not args.sin_x13):
         if args.desde_macro:                       # la macro de Excel pega en Base_IPC.xlsx
             cortafuego.dejar_para_la_macro(PROYECTO, [(BASE_NUEVA, BASE_XLSX, "hojas"),
                                                       (BASE_CELDAS, BASE_XLSX, "celdas")])

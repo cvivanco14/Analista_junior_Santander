@@ -6,7 +6,7 @@ los mismos resultados, los Cuadros 1 y 2 y los gráficos (sin anexos). Actualiza
 
 | Carpeta | Contenido |
 |---|---|
-| `Code/` | `minuta_ipc.py` (minuta, presentación y Base_IPC), `ipc.py` (datos, cálculos y velocidad), `graficos_ipc.py` (gráficos en colores Santander), `anexo_subclases.py` (anexo), `cortafuego.py` (descargas vía Excel y pegado en `Base_IPC.xlsx`) y `LanzadorIPC.bas` (macro del lanzador, común con la proyección). |
+| `Code/` | `minuta_ipc.py` (minuta, presentación y Base_IPC), `ipc.py` (datos, cálculos y velocidad), `graficos_ipc.py` (gráficos en colores Santander), `anexo_subclases.py` (anexo), `desestacionalizacion.py` (X-13 con calendario chileno), `cortafuego.py` (descargas vía Excel y pegado en `Base_IPC.xlsx`) y `LanzadorIPC.bas` (macro del lanzador, común con la proyección). |
 | `Inputs/` | Insumos fijos: `matriz_productos.csv`, `historico_bcch_indices.csv`, `pesos_canasta_2018.csv`, `difusion_historica.csv` y `subclases_bcch_1989_2023.csv` (este último, solo para el anexo). |
 | `Inputs/INE/` | Excel descargados del INE (`ipc-base-2023.xlsx`, `ipc-referencial-2023.xlsx`); se reemplazan en cada corrida. |
 | `Outputs/` | `Minuta_IPC_<mes>_<año>.pdf`, `Presentación_IPC_<mes>_<año>.pptx` (y `.pdf`) del mes, `Base_IPC.xlsx`, `IPC_Base_Subclases.xlsx` (datos del anexo) y `figuras/`. Como en la Minuta IMCE, las minutas y presentaciones anteriores pasan a `Outputs/<año>/` con la fecha al inicio del nombre (`AAAAMMDD_...`). |
@@ -48,7 +48,16 @@ python minuta_ipc.py --via-excel     # cortafuego: Excel descarga (automático s
     `Subclases`, `Matriz`) tienen columnas hasta dic-2027 y quedan en blanco mientras el mes no tenga datos: al
     escribir un mes nuevo, se calculan solas. Esa estructura se creó una vez con
     `python proyeccion_ipc.py --crear-base-ipc`;
+  - pega `Indices_SA`: los índices por subclase desestacionalizados con **X-13ARIMA-SEATS** y calendario chileno
+    (mismo diseño que `Indices`; `desestacionalizacion.py`), y `Agregados_SA`: las fórmulas de `Agregados` apuntando
+    a `Indices_SA`, con los ponderadores de `Subclases`. Se reestiman cada mes (~3 minutos; `--sin-x13` lo omite);
   - las demás hojas (por ejemplo, `Perfil_Agregados`) no se tocan.
+- **X-13ARIMA-SEATS** (Census Bureau): por subclase, logaritmo, ARIMA automático, outliers y dos regresores de
+  calendario chileno (días hábiles lunes a viernes sin feriados de Chile, y Semana Santa), ambos como desvío del
+  promedio del mes calendario. Si una subclase no converge, se reintenta con especificaciones más simples (solo
+  outliers AO, sin calendario, sin outliers). **Instalar una vez** el ejecutable: `python -m pip install x13binary`
+  (o dejar `x13as.exe` / `x13as_html.exe` en `Inputs/X13/`, o definir la variable `X13PATH`). Sin él, la minuta avisa
+  y no actualiza esas dos hojas. Feriados: paquete `holidays` si está instalado; si no, tabla de feriados legales.
 - `IPC_Base_Subclases.xlsx` trae los datos de los cuatro gráficos del anexo para las 172 subclases
   (una columna por subclase, en el orden del IPC): `Resumen` (peso, m/m, incidencia, a/a y
   clasificación analítica del mes), `Perfil prom 2013-19` y `Perfil de 2013-19` (promedio y desviación
