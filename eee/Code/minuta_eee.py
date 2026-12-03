@@ -26,6 +26,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import datos_eee as D  # noqa: E402
+import vision_eee as V  # noqa: E402
 
 OUTPUTS = D.BASE / "Outputs"
 MESES_HISTORIA = 12      # meses de la serie de umbrales y de la evolución de medianas
@@ -358,7 +359,7 @@ def insight(titulo, items):
 # PESTAÑAS
 # ─────────────────────────────────────────────────────────────────────────────
 
-def panel_resumen(cur, prev, dist, dist_ant, periodo):
+def panel_resumen(cur, prev, dist, dist_ant, periodo, vision=None):
     F = fila
     pib = F(cur, 7, f"Diciembre {periodo.year}")
     kpis = "".join([
@@ -370,12 +371,13 @@ def panel_resumen(cur, prev, dist, dist_ant, periodo):
     return f'''
 <div class="panel active" id="panel-resumen">
   <div class="grid g4" style="margin-bottom:1rem;">{kpis}</div>
-  <div class="grid g3">
+  <div class="vision">{insight(f"Visión Estudios · EEE de {mes_txt(periodo, False)}",
+                                vision or textos_clave(cur, prev, dist, dist_ant, periodo))}</div>
+  <div class="grid g2">
     <div class="card"><div class="card-label">Trayectoria TPM esperada · medianas</div>{tpm_trayectoria(cur)}</div>
     <div class="card"><div class="card-label">Inflación IPC · Mediana y rango D1–D9 por horizonte</div>
       {rango_ipc(cur)}
       <div class="meta-legend"><div></div><span>META BCCh: 3,0%</span></div></div>
-    {insight(f"Señales clave de {mes_txt(periodo, False)}", textos_clave(cur, prev, dist, dist_ant, periodo))}
   </div>
 </div>'''
 
@@ -609,7 +611,7 @@ def panel_comparacion(cur, prev, comp, dist, dist_ant, evo, hist, periodo):
 CSS = (Path(__file__).resolve().parent / "minuta_eee.css")
 
 
-def documento(periodo, cur, prev, comp, dist, dist_ant, evo, hist):
+def documento(periodo, cur, prev, comp, dist, dist_ant, evo, hist, vision=None):
     css = CSS.read_text(encoding="utf8")
     meta = cur.attrs
     n_max = int(cur["n"].max())
@@ -645,7 +647,7 @@ def documento(periodo, cur, prev, comp, dist, dist_ant, evo, hist):
 </header>
 <div class="tabs">{tabs_html}</div>
 <main>
-{panel_resumen(cur, prev, dist, dist_ant, periodo)}
+{panel_resumen(cur, prev, dist, dist_ant, periodo, vision)}
 {panel_inflacion(cur, comp, dist)}
 {panel_tpm(cur, comp, dist)}
 {panel_fx(cur, prev, dist)}
@@ -699,6 +701,9 @@ def main():
     ap = argparse.ArgumentParser(description="Minuta EEE con comparación vs el mes anterior.")
     ap.add_argument("--mes", help="encuesta AAAA-MM (por defecto, la última publicada)")
     ap.add_argument("--sin-descarga", action="store_true", help="usar solo las planillas de Inputs/raw")
+    ap.add_argument("--regenerar-vision", action="store_true",
+                    help="reescribir Inputs/vision_<AAAA-MM>.txt con el borrador automático (pierde lo editado)")
+    ap.add_argument("--sin-presentacion", action="store_true", help="solo el HTML (sin PPTX/PDF)")
     args = ap.parse_args()
     periodo = pd.Period(args.mes, "M") if args.mes else None
     if not args.sin_descarga:
@@ -714,11 +719,17 @@ def main():
     cur, prev, comp, dist, dist_ant, evo = cargar(periodo)
     print(">> Serie de umbrales (inflación a 23 meses)")
     hist = historia_umbrales(periodo, MESES_HISTORIA)
+    print(">> Visión")
+    vision = V.vision(periodo, cur, prev, dist, dist_ant, evo, hist, regenerar=args.regenerar_vision)
     OUTPUTS.mkdir(parents=True, exist_ok=True)
     salida = OUTPUTS / f"Minuta_EEE_{periodo}.html"
-    salida.write_text(documento(periodo, cur, prev, comp, dist, dist_ant, evo, hist), encoding="utf8")
+    salida.write_text(documento(periodo, cur, prev, comp, dist, dist_ant, evo, hist, vision), encoding="utf8")
     print(f"✔ {salida}")
     print(f"✔ {excel(periodo, comp, dist, dist_ant, hist, cur, prev)}")
+    if not args.sin_presentacion:
+        print(">> Presentación formato Santander (PPTX y PDF)")
+        import presentacion_eee as P
+        P.Presentacion(periodo, cur, prev, comp, dist, dist_ant, evo, hist, vision).construir()
 
 
 if __name__ == "__main__":

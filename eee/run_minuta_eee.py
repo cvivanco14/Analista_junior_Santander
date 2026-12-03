@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """Lanzador de la Minuta EEE: abrir en Spyder o VS Code y presionar F5 / Run.
 
-Descarga la última EEE publicada (y la anterior), lee las distribuciones de respuestas y genera
-Outputs/Minuta_EEE_<AAAA-MM>.html y Outputs/Datos_EEE_<AAAA-MM>.xlsx.
+Descarga la última EEE publicada (y la anterior), lee las distribuciones de respuestas, arma la visión y genera
+la presentación Santander (PPTX/PDF), Outputs/Minuta_EEE_<AAAA-MM>.html y Outputs/Datos_EEE_<AAAA-MM>.xlsx.
 """
 import runpy
 import sys

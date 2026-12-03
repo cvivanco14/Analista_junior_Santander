@@ -1,0 +1,13 @@
+# Visión Minuta EEE noviembre 2026
+# Borrador generado desde los datos. Editar libremente: un párrafo por bloque, título antes
+# de ':'. La minuta usa este archivo tal como quede (volver a correr el script).
+
+Inflación: Las expectativas de inflación de corto plazo siguen corrigiéndose al alza: la mediana a 11 meses sube a 3,5% (3,4% en octubre), su cuarta alza consecutiva desde 3,0% en julio, y se aleja de la meta. El decil superior (4,0%) muestra que una parte relevante del mercado incorpora escenarios con inflación en torno a 4%. A dos años la mediana sigue anclada en 3%, pero la proporción de encuestados que espera más de 3% sube a 26,5% (22,9% en octubre). Lo leemos como una señal incipiente de pérdida de anclaje que hay que seguir de cerca.
+
+Política monetaria: El mercado espera que la TPM se mantenga en 4,50% en la próxima reunión (90,2% de las respuestas; 9,8% un alza). La trayectoria esperada incorpora el primer recorte a 23 meses (antes, a 35 meses). Con expectativas de inflación de corto plazo al alza y un peso más débil, vemos poco espacio para adelantar recortes: el escenario más probable es una pausa prolongada, con riesgo de que el mercado vuelva a postergar el inicio del ciclo.
+
+Tipo de cambio: El tipo de cambio esperado a 2 meses sube a $960 ($950 en octubre) y a 11 meses a $930 ($910). Un peso más débil agrega presión a la inflación de bienes transables en los próximos meses.
+
+Actividad: Las perspectivas de crecimiento para 2026 vuelven a recortarse, a 0,0% (0,2% en octubre): desde 2,6% en febrero de 2026, la corrección acumulada es de 2,6 pp. Para 2027 el mercado mantiene un 3,0%, es decir, sigue apostando a una recuperación que, a nuestro juicio, tiene riesgos a la baja si la debilidad de 2026 se extiende a la inversión. Por componentes, la demanda interna también se corrige para 2026: consumo privado 1,4% (1,5%) e inversión 0,1% (0,3%).
+
+En síntesis: La encuesta muestra un deterioro del balance: menor crecimiento con expectativas de inflación de corto plazo más altas. Esperamos que el Banco Central mantenga la TPM en 4,50% por un período prolongado; los recortes dependerán de que la inflación esperada a 11 meses vuelva a converger y de que la proporción de encuestados sobre la meta a dos años deje de subir.

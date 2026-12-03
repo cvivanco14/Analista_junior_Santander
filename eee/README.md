@@ -1,14 +1,24 @@
 # Minuta EEE
 
-Minuta HTML de la Encuesta de Expectativas Económicas (EEE) del Banco Central, con el diseño de la
-minuta EEE y una pestaña nueva **Vs. mes anterior**.
+Minuta de la Encuesta de Expectativas Económicas (EEE) del Banco Central, en dos formatos:
+
+- **Presentación formato Santander** (`Presentación_EEE_<mes>_<año>.pptx` y `.pdf`, gráficos nativos
+  editables con `formato_graficos.py`, autor Gerencia de Estudios): portada, visión, principales resultados,
+  inflación (medianas y distribución a 23 meses), % de encuestados sobre la meta a dos años, TPM, tipo de
+  cambio, actividad, consumo e inversión y anexo con todas las preguntas. Sus datos quedan en `_datos.xlsx`.
+- **HTML** (`Minuta_EEE_<AAAA-MM>.html`) con la visión al inicio y la pestaña **Vs. mes anterior**.
+
+**Texto de visión.** `Code/vision_eee.py` escribe un borrador interpretativo (inflación, política monetaria,
+tipo de cambio, actividad y síntesis) en `Inputs/vision_<AAAA-MM>.txt` la primera vez. Ese archivo manda:
+editarlo y volver a correr el script; la presentación y el HTML usan el texto editado.
+`--regenerar-vision` lo reescribe desde los datos (se pierde lo editado).
 
 | Carpeta | Contenido |
 |---|---|
 | (raíz) | `run_minuta_eee.py`: lanzador (F5 en Spyder / VS Code). |
-| `Code/` | `datos_eee.py` (descarga, hoja Resumen, distribuciones por OCR, evolución histórica), `minuta_eee.py` (arma el HTML y el Excel) y `minuta_eee.css`. |
+| `Code/` | `datos_eee.py` (descarga, hoja Resumen, distribuciones por OCR, evolución histórica), `vision_eee.py` (texto de visión), `presentacion_eee.py` (PPTX/PDF Santander), `minuta_eee.py` (corre todo: HTML, Excel y presentación) y `minuta_eee.css`. |
 | `Inputs/` | `raw/` planillas del BCCh (no se suben a GitHub), `distribuciones_AAAA-MM.json` (caché del OCR) y `glifos_eee.npz` (plantillas de caracteres del eje X). |
-| `Outputs/` | `Minuta_EEE_AAAA-MM.html` y `Datos_EEE_AAAA-MM.xlsx` (comparación, distribuciones y serie de umbrales). |
+| `Outputs/` | `Presentación_EEE_<mes>_<año>.pptx/.pdf/_datos.xlsx`, `Minuta_EEE_AAAA-MM.html` y `Datos_EEE_AAAA-MM.xlsx` (comparación, distribuciones y serie de umbrales). |
 
 ## Pestañas
 
@@ -28,7 +38,8 @@ medianas (12 meses) y la tabla con todas las preguntas.
   crecientes, la mediana publicada cae en su tramo) y se avisa en consola si algo no calza.
 - Los % sobre umbrales salen vacíos cuando un tramo abierto del gráfico cruza el umbral
   (por ejemplo, `≤3,2` no permite saber cuántos esperan más de 3,0%).
-- Los textos de "Señales clave" se generan desde los datos; editar en el HTML si se quiere visión propia.
+- `formato_graficos.py` se busca como en IMCE/IPEC (00_Administrativos\Manual de Estilo, OneDrive/SharePoint,
+  iCloud o `FORMATO_GRAFICOS_DIR`). El PDF sale con PowerPoint (Windows/Mac) o LibreOffice.
 
 ## Uso
 
@@ -38,6 +49,8 @@ python -m playwright install chromium     # en Windows, si falta, usa Microsoft 
 python eee/Code/minuta_eee.py                 # última encuesta vs la anterior
 python eee/Code/minuta_eee.py --mes 2026-10   # una encuesta en particular
 python eee/Code/minuta_eee.py --sin-descarga  # solo con lo que hay en Inputs/raw
+python eee/Code/minuta_eee.py --regenerar-vision   # rehace el borrador de visión
+python eee/Code/minuta_eee.py --sin-presentacion   # solo HTML
 ```
 
 La primera corrida lee con OCR ~80 gráficos (≈1 minuto); después queda en caché.
