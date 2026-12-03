@@ -1502,7 +1502,8 @@ def resultados(base, A, B):
     return R
 
 
-NOTA_VELOCIDAD = ("Velocidad (como el Banco Central): variación trimestral anualizada, ((I_t / I_t-3)^4 - 1) x 100, de los "
+NOTA_VELOCIDAD = ("Velocidad: variación del promedio de los últimos 3 meses respecto de los 3 anteriores, anualizada, "
+                  "((PROMEDIO(I_t-2..I_t) / PROMEDIO(I_t-5..I_t-3))^4 - 1) x 100 (fórmulas en la hoja), de los "
                   "índices desestacionalizados con STL (robusto, sobre el log). El IPC sin volátiles agrega bienes y "
                   "servicios sin volátiles, desestacionalizados por separado, con sus ponderaciones de la canasta 2023. "
                   "Incluye la proyección central (Modelo A con nowcast de combustibles).")
@@ -1523,7 +1524,9 @@ def velocidad_sv(agr, base):
     sa["IPC sin volátiles"] = 100 * (1 + mm_sv.fillna(0)).cumprod()
     out = pd.DataFrame({f"{a} (sa)": s_ for a, s_ in sa.items()})
     for a, s_ in sa.items():
-        out[f"Velocidad {a}"] = ((s_ / s_.shift(3)) ** 4 - 1) * 100
+        pm3 = s_.rolling(3).mean()
+        out[f"Velocidad {a}"] = ((pm3 / pm3.shift(3)) ** 4 - 1) * 100
+        out[f"Var. m/m {a} (sa)"] = s_.pct_change() * 100
     return out
 
 
@@ -2032,10 +2035,17 @@ def construir_excel(R, destino=None, hojas=None, base_ipc=False):
                         "con nowcast de combustibles. Es referencia: la proyección central (Proy_mm) es el Modelo A.")
     # Velocidad del IPC sin volátiles (como el BCCh): bienes y servicios SV desestacionalizados por separado
     vel = velocidad_sv(R["agr_A"], base)
-    vel.insert(0, "Tipo", np.where(vel.index <= base.T, "Efectivo", "Proyección"))
+    vel["Tipo"] = np.where(vel.index <= base.T, "Efectivo", "Proyección")
     vel.index.name = "periodo"
-    ws_v = valores("Velocidad", vel.loc["2019-01":], ancho=14)
-    ws_v.cell(len(vel.loc["2019-01":]) + 3, 1, NOTA_VELOCIDAD)
+    ws_v = valores("Velocidad", vel, ancho=14)
+    for k, x in enumerate("BCD"):         # velocidad y var. m/m como fórmulas sobre los índices sa (B-D)
+        cv, cm = "EGI"[k], "FHJ"[k]
+        for r_ in range(2, len(vel) + 2):
+            ws_v[f"{cv}{r_}"] = (f"=((AVERAGE({x}{r_ - 2}:{x}{r_})/AVERAGE({x}{r_ - 5}:{x}{r_ - 3}))^4-1)*100"
+                                 if r_ >= 7 else None)
+            ws_v[f"{cm}{r_}"] = f"=({x}{r_}/{x}{r_ - 1}-1)*100" if r_ >= 3 else None
+            ws_v[f"{cv}{r_}"].number_format = ws_v[f"{cm}{r_}"].number_format = "0.00"
+    ws_v.cell(len(vel) + 3, 1, NOTA_VELOCIDAD)
     mac = base.macro.copy()
     mac.index.name = "periodo"
     valores("Macro_BDE", mac.loc["2015-01":])
@@ -2689,7 +2699,7 @@ def construir_reporte(R, destino=None):
     a_mm_cols = ["IPC", "IPC sin volátiles", "IPC volátiles", "Energía volátil", "Alimentos"]
     hoja_excel = [
         ("Perfil_Agregados", "Hoja propia (se copia una vez desde Base_IPC.xlsx): el script no la modifica.", "—"),
-        ("Velocidad", "Bienes SV, servicios SV e IPC SV desestacionalizados y su velocidad (var. trimestral anualizada), efectiva y proyectada.", "Valores"),
+        ("Velocidad", "Bienes SV, servicios SV e IPC SV desestacionalizados; velocidad (promedio de 3 meses vs. los 3 anteriores, anualizado) y var. m/m como fórmulas; efectiva y proyectada.", "Valores + fórmulas"),
         ("Resultados_Modelo_B", "Modelo B (subclases), como referencia: m/m y 12m de los agregados, m/m proyectada por subclase y resumen anual frente a la proyección central.", "Valores"),
         ("Resumen_Proyecciones", "Var. mensual y en 12 meses 2025-2027 de las 20 clases del BCCh (formato del Excel automatizado), memo con Modelo B y EEE, y dic/dic y promedios anuales.", "Fórmulas"),
         ("Proy_mm", "**Supuestos**: variación mensual proyectada por subclase = Modelo A (bloques) con nowcast de combustibles, repartido entre las subclases de cada bloque. Gasolina y diésel enlazados al nowcast.", "Entradas (amarillo)"),

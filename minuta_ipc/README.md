@@ -32,7 +32,9 @@ python minuta_ipc.py --via-excel     # cortafuego: Excel descarga (automático s
   lectura de la Gerencia (proyección de fin de año, TPM...). Ya no se incluye la Canasta Básica de Alimentos.
 - **Velocidad (Gráfico 6).** Como el Banco Central en el IPoM: se desestacionalizan por separado los índices de bienes
   SV y servicios SV (STL robusto sobre el logaritmo), se agregan con sus ponderaciones de la canasta 2023 para obtener
-  el IPC SV desestacionalizado, y la velocidad es la variación trimestral anualizada, ((I_t / I_t-3)^4 − 1) × 100.
+  el IPC SV desestacionalizado. La velocidad es la variación del promedio de los últimos 3 meses respecto de los 3
+  anteriores, anualizada: ((PROMEDIO(I_t-2..I_t) / PROMEDIO(I_t-5..I_t-3))^4 − 1) × 100. En la hoja `Velocidad` de
+  `Base_IPC.xlsx` (desde ene-2014) la velocidad y la var. m/m quedan como fórmulas sobre los índices desestacionalizados.
 - **Presentación.** Usa `formato_graficos.py` (carpeta `formato/` del repositorio o `00_Administrativos\Manual de
   Estilo` en SharePoint; variable `FORMATO_GRAFICOS_DIR` para otra ruta): portada, principales resultados, Cuadros 1 y
   2 como tablas nativas y los gráficos, dos por lámina.

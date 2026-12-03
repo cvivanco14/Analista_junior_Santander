@@ -12,8 +12,9 @@ Fuentes:
 
 Velocidad del IPC sin volátiles (como el Banco Central en el IPoM): se desestacionalizan por separado
 los índices de bienes SV y servicios SV (STL robusto sobre el logaritmo, período 12), se agregan con sus
-ponderaciones de la canasta 2023 para obtener el IPC SV desestacionalizado, y la velocidad es la
-variación trimestral anualizada: ((I_t / I_t-3)^4 - 1) x 100.
+ponderaciones de la canasta 2023 para obtener el IPC SV desestacionalizado, y la velocidad es la variación del
+promedio de los últimos 3 meses respecto de los 3 anteriores, anualizada:
+((PROMEDIO(I_t-2..I_t) / PROMEDIO(I_t-5..I_t-3))^4 - 1) x 100.
 
 Los agregados desde 2023 se calculan como promedio ponderado de los índices de producto
 (Laspeyres base 2023): I_agregado = sum(w_i * I_i) / sum(w_i).
@@ -191,13 +192,18 @@ def desestacionalizar(indice: pd.Series) -> pd.Series:
 
 
 def velocidad(indice_sa: pd.Series) -> pd.Series:
-    """Variación trimestral anualizada de la serie desestacionalizada: ((I_t/I_t-3)^4 - 1) x 100."""
-    return ((indice_sa / indice_sa.shift(3)) ** 4 - 1) * 100
+    """Variación del promedio móvil de 3 meses de la serie desestacionalizada respecto de los 3 meses anteriores,
+    anualizada: ((PROMEDIO(I_t-2..I_t) / PROMEDIO(I_t-5..I_t-3))^4 - 1) x 100."""
+    pm3 = indice_sa.rolling(3).mean()
+    return ((pm3 / pm3.shift(3)) ** 4 - 1) * 100
 
 
-def velocidad_sv(d: dict) -> pd.DataFrame:
-    """Índices desestacionalizados y velocidad de bienes SV, servicios SV e IPC SV (agregado de ambos)."""
-    sa = {a: desestacionalizar(indice_empalmado(d, a)) for a in COMPONENTES_SV}
+def velocidad_sv(d: dict, desde="2014-01") -> pd.DataFrame:
+    """Índices desestacionalizados (base 100 = 'desde') y velocidad de bienes SV, servicios SV e IPC SV (agregado de
+    ambos), desde 'desde'. La desestacionalización usa toda la historia disponible desde 2010."""
+    ini = pd.Period(desde, "M")
+    sa = {a: desestacionalizar(indice_empalmado(d, a)).loc[ini:] for a in COMPONENTES_SV}
+    sa = {a: 100 * s / s.iloc[0] for a, s in sa.items()}
     w = d["pesos"]
     mm = {a: s.pct_change() for a, s in sa.items()}
     mm_sv = sum(w[a] * mm[a] for a in COMPONENTES_SV) / sum(w[a] for a in COMPONENTES_SV)

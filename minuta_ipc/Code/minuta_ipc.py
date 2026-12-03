@@ -228,8 +228,8 @@ def bullets_flash(m: Mes):
     vel = m.vel
     col = lambda a: f"Velocidad {a}"  # noqa: E731
     vs, vs_a = vel[col("IPC sin volátiles")][p], vel[col("IPC sin volátiles")][pa]
-    b2 = (f"<b>La velocidad del IPC sin volátiles se ubicó en {pct(vs)} anualizado</b> (variación trimestral de la "
-          f"serie desestacionalizada), {frente_meta(vs)} la meta de {pct(META, 0)} y "
+    b2 = (f"<b>La velocidad del IPC sin volátiles se ubicó en {pct(vs)} anualizado</b> (promedio de los últimos tres "
+          f"meses respecto de los tres anteriores, serie desestacionalizada), {frente_meta(vs)} la meta de {pct(META, 0)} y "
           + verbo(vs - vs_a, "por sobre", "por debajo de", "similar a") + f" la de {mes_largo(pa)} ({pct(vs_a)}). "
           f"Por componentes, la velocidad de los servicios sin volátiles fue {pct(vel[col('Servicios sin volátiles')][p])} "
           f"y la de los bienes sin volátiles, {pct(vel[col('Bienes sin volátiles')][p])}.")
@@ -357,7 +357,8 @@ class Figura:
 
 NOTA_CANASTA = ("Hasta dic-2023, agregados empalmados del Banco Central (canasta 2018); desde ene-2024, canasta "
                 "2023=100 del INE (línea punteada).")
-NOTA_VELOCIDAD = ("Velocidad: variación trimestral anualizada, ((I_t / I_t-3)^4 − 1) × 100, de los índices "
+NOTA_VELOCIDAD = ("Velocidad: variación del promedio de los últimos 3 meses respecto de los 3 meses anteriores, "
+                  "anualizada, ((PROMEDIO(I_t-2..I_t) / PROMEDIO(I_t-5..I_t-3))^4 − 1) × 100, de los índices "
                   "desestacionalizados (STL). El IPC sin volátiles agrega bienes y servicios sin volátiles, "
                   "desestacionalizados por separado, con sus ponderaciones de la canasta 2023.")
 
@@ -410,7 +411,7 @@ def generar_figuras(m: Mes):
     d6 = {"IPC sin volátiles": rng(v["Velocidad IPC sin volátiles"]),
           "Bienes SV": rng(v["Velocidad Bienes sin volátiles"]),
           "Servicios SV": rng(v["Velocidad Servicios sin volátiles"])}
-    agregar("Velocidad del IPC sin volátiles", "(variación trimestral anualizada, %, series desestacionalizadas)",
+    agregar("Velocidad del IPC sin volátiles", "(var. anualizada del promedio móvil trimestral, %, series desestacionalizadas)",
             g.lineas_barras(nueva(), d6, meta=META), d6, fuente="Gerencia de Estudios en base a INE y Banco Central "
             "de Chile", nota=NOTA_VELOCIDAD)
 
@@ -439,10 +440,27 @@ def _sin_html(x):
     return re.sub(r"<[^>]+>", "", str(x)).replace("&nbsp;", " ") if isinstance(x, str) else x
 
 
+def formulas_velocidad(ws, n):
+    """Hoja Velocidad (A: fecha; B-D: índices sa de bienes SV, servicios SV e IPC SV; E-J: velocidad y var. m/m de
+    cada uno). La velocidad y la var. m/m quedan como fórmulas sobre las columnas B-D:
+    velocidad = ((PROMEDIO(t-2..t) / PROMEDIO(t-5..t-3))^4 - 1) x 100 ; var. m/m = (I_t / I_t-1 - 1) x 100."""
+    ultima = n + 1
+    for k, x in enumerate("BCD"):
+        cv, cm = "EGI"[k], "FHJ"[k]
+        for r_ in range(2, ultima + 1):
+            ws[f"{cv}{r_}"] = (f"=((AVERAGE({x}{r_ - 2}:{x}{r_})/AVERAGE({x}{r_ - 5}:{x}{r_ - 3}))^4-1)*100"
+                               if r_ >= 7 else None)
+            ws[f"{cm}{r_}"] = f"=({x}{r_}/{x}{r_ - 1}-1)*100" if r_ >= 3 else None
+    for fila in ws.iter_rows(min_row=2, max_row=ultima):
+        fila[0].number_format = "mmm-yy"
+        for celda in fila[1:]:
+            celda.number_format = "0.00"
+
+
 def guardar_base(m: Mes, ruta=BASE_NUEVA, ruta_celdas=BASE_CELDAS):
     """Lo que la minuta deja en Base_IPC.xlsx:
-    * hojas Cuadro 1 y Cuadro 2 (como en el PDF) y Velocidad (índices desestacionalizados y velocidad de bienes SV,
-      servicios SV e IPC SV), que se pegan completas desde A1 (libro `ruta`);
+    * hojas Cuadro 1 y Cuadro 2 (como en el PDF) y Velocidad (desde ene-2014: índices desestacionalizados de bienes
+      SV, servicios SV e IPC SV, y su velocidad y var. m/m como fórmulas), que se pegan desde A1 (libro `ruta`);
     * los índices publicados de los últimos MESES_INDICES meses en las hojas Indices (172 subclases) y Productos
       (283 productos): solo se reemplazan esas celdas, buscando el mes en la fila 1 y el código en la columna A
       (libro `ruta_celdas`).
@@ -476,10 +494,7 @@ def guardar_base(m: Mes, ruta=BASE_NUEVA, ruta_celdas=BASE_CELDAS):
                 for col in ws.iter_cols(min_col=2, max_col=ws.max_column):
                     ws.column_dimensions[col[0].column_letter].width = 16
                 if hoja == "Velocidad":
-                    for fila in ws.iter_rows(min_row=2):
-                        fila[0].number_format = "mmm-yy"
-                        for celda in fila[1:]:
-                            celda.number_format = "0.00"
+                    formulas_velocidad(ws, len(df))
                     ws.cell(len(df) + 3, 1, NOTA_VELOCIDAD)
 
         # Indices (subclases) y Productos: índice 2023=100 de los últimos meses publicados
