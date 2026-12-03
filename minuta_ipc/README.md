@@ -9,7 +9,7 @@ los mismos resultados, los Cuadros 1 y 2 y los gráficos (sin anexos). Actualiza
 | `Code/` | `minuta_ipc.py` (minuta, presentación y Base_IPC), `ipc.py` (datos, cálculos y velocidad), `graficos_ipc.py` (gráficos en colores Santander), `anexo_subclases.py` (anexo), `cortafuego.py` (descargas vía Excel y pegado en `Base_IPC.xlsx`) y `LanzadorIPC.bas` (macro del lanzador, común con la proyección). |
 | `Inputs/` | Insumos fijos: `matriz_productos.csv`, `historico_bcch_indices.csv`, `pesos_canasta_2018.csv`, `difusion_historica.csv` y `subclases_bcch_1989_2023.csv` (este último, solo para el anexo). |
 | `Inputs/INE/` | Excel descargados del INE (`ipc-base-2023.xlsx`, `ipc-referencial-2023.xlsx`); se reemplazan en cada corrida. |
-| `Outputs/` | `Minuta_IPC_<mes>_<año>.pdf`, `Presentación_IPC_<mes>_<año>.pptx` (y `.pdf`), `Base_IPC.xlsx`, `IPC_Base_Subclases.xlsx` (datos del anexo) y `figuras/`. |
+| `Outputs/` | `Minuta_IPC_<mes>_<año>.pdf`, `Presentación_IPC_<mes>_<año>.pptx` (y `.pdf`) del mes, `Base_IPC.xlsx`, `IPC_Base_Subclases.xlsx` (datos del anexo) y `figuras/`. Como en la Minuta IMCE, las minutas y presentaciones anteriores pasan a `Outputs/<año>/` con la fecha al inicio del nombre (`AAAAMMDD_...`). |
 
 ```bash
 cd minuta_ipc/Code

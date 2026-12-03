@@ -8,7 +8,8 @@ Uso (desde minuta_ipc/Code, o con F5 en Spyder / VS Code):
     python minuta_ipc.py --sin-anexo        # omite el anexo de 172 subclases del PDF (más rápido)
     python minuta_ipc.py --via-excel        # cortafuego: Excel oculto descarga (automático si no hay internet)
 
-Salidas en Outputs/:
+Salidas en Outputs/ (la minuta y la presentación anteriores pasan a Outputs/<año>/ con la fecha al inicio del nombre,
+como en la Minuta IMCE; en Outputs queda solo la del mes):
     Minuta_IPC_<mes>_<año>.pdf          documento (Gerencia de Estudios): principales resultados, Cuadros 1 y 2,
                                         gráficos y, opcional, anexo de subclases
     Presentación_IPC_<mes>_<año>.pptx   presentación con formato_graficos.py (Manual de Estilo): resultados,
@@ -778,6 +779,32 @@ def presentacion(m: Mes, figs):
     return ruta
 
 
+def archivar_anteriores():
+    """Como la Minuta IMCE: mueve las minutas y presentaciones anteriores (PDF y PPTX sueltos en Outputs) a
+    Outputs/<año>/, con la fecha al inicio del nombre (AAAAMMDD_<nombre>): la que el nombre ya traiga o, si no
+    tiene, la de su última modificación. Así en Outputs queda solo la del mes; Base_IPC.xlsx se queda en Outputs."""
+    if not SALIDA.exists():
+        return
+    for archivo in sorted(SALIDA.iterdir()):
+        if not archivo.is_file() or archivo.suffix.lower() not in (".pdf", ".pptx") or archivo.name.startswith("~$"):
+            continue
+        fecha_nombre = re.match(r"(\d{8})_", archivo.name)
+        if fecha_nombre:
+            fecha, nombre = pd.to_datetime(fecha_nombre.group(1), format="%Y%m%d", errors="coerce"), archivo.name
+        else:
+            fecha = pd.Timestamp(dt.datetime.fromtimestamp(archivo.stat().st_mtime))
+            nombre = f"{fecha:%Y%m%d}_{archivo.name}"
+        if pd.isna(fecha):
+            continue
+        destino = SALIDA / str(fecha.year) / nombre
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            archivo.replace(destino)
+            print(f"  {archivo.name} -> {destino.parent.name}/{destino.name}")
+        except PermissionError:
+            print(f"  Aviso: no pude mover {archivo.name}: está abierto. Ciérralo y vuelve a correr.")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--sin-descarga", action="store_true", help="usar los Excel ya guardados en Inputs/INE/")
@@ -819,6 +846,7 @@ def main():
         figs_sub = anexo_subclases.generar(FIGURAS / "subclases", DATOS, INSUMOS, d["general_ine"]["indice"], p,
                                            ruta_excel=SUBCLASES_XLSX)
     SALIDA.mkdir(parents=True, exist_ok=True)
+    archivar_anteriores()
     print(f"Minuta: {armar_pdf(m, figs, SALIDA / f'Minuta_IPC_{mes_largo(p)}_{p.year}.pdf', figs_sub)}")
     if not args.sin_presentacion:
         presentacion(m, figs)
