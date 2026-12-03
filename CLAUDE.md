@@ -10,5 +10,6 @@
 - La Minuta IPEC vive en `ipec/` (lanzador `ipec/run_minuta_ipec.py`; scripts `ipec/Code/minuta_ipec.py` y `datos_ipec.py`; base `ipec/Outputs/Base_IPEC.xlsx`).
 - El Chartpack de Expectativas vive en `chartpack_expectativas/` (lanzador `chartpack_expectativas/run_chartpack_expectativas.py`; `Code/encuestas_bcch.py` descarga EEE/EOF; `Code/build_chartpack.py` arma el chartpack y actualiza `Chartpack_Expectativas.xlsx`).
 - La Proyección del IPC vive en `proyeccion_ipc/` (script único: `proyeccion_ipc/Code/proyeccion_ipc.py`; libro de trabajo `proyeccion_ipc/Outputs/Base_Proyecciones_IPC.xlsx`, proyección central = Modelo A con nowcast de combustibles).
+- La Minuta EEE vive en `eee/` (lanzador `eee/run_minuta_eee.py`; scripts `eee/Code/minuta_eee.py` y `datos_eee.py`; HTML en `eee/Outputs/Minuta_EEE_<AAAA-MM>.html` con pestaña de comparación vs el mes anterior; distribuciones leídas por OCR de los gráficos del BCCh).
 - El módulo común `formato_graficos.py` vive en `formato/` (versión vigente; subir `VERSION` al cambiarlo y entregarlo para copiarlo a `00_Administrativos\Manual de Estilo` en SharePoint).
 - Al terminar, entregar también el código para descargar.

@@ -238,3 +238,6 @@ proyeccion_ipc/Outputs/temporal/
 proyeccion_ipc/Outputs/respaldo/
 minuta_ipc/Outputs/temporal/
 minuta_ipc/Outputs/respaldo/
+
+# Minuta EEE: planillas descargadas del BCCh (se regeneran con eee/Code/minuta_eee.py)
+eee/Inputs/raw/
