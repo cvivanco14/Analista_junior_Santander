@@ -41,6 +41,20 @@ medianas (12 meses) y la tabla con todas las preguntas.
 - `formato_graficos.py` se busca como en IMCE/IPEC (00_Administrativos\Manual de Estilo, OneDrive/SharePoint,
   iCloud o `FORMATO_GRAFICOS_DIR`). El PDF sale con PowerPoint (Windows/Mac) o LibreOffice.
 
+## Cortafuego (Python sin internet)
+
+El sitio del BCCh (Incapsula) solo entrega las planillas a un navegador real. Si Python no puede descargar:
+
+1. Correr `run_descarga_eee.py` (F5): abre cada planilla que falta en el navegador predeterminado, espera a que
+   llegue a Descargas y la deja en `Inputs/raw` con el nombre correcto. Si el navegador pregunta, elegir
+   "Mantener"/"Guardar". También recoge las planillas bajadas a mano desde la página de resultados anteriores.
+2. Correr `run_minuta_eee.py` con `SIN_DESCARGA = True`.
+
+`run_minuta_eee.py` hace lo mismo solo cuando falla la descarga con Python, y siempre recoge de Descargas lo
+que haya. Sin `rapidocr_onnxruntime`, las distribuciones se leen por la altura de las barras y las plantillas
+de `Inputs/glifos_eee.npz` (idéntico al OCR en 170 gráficos). Sin la planilla de Evolución histórica, la
+evolución se arma con las planillas mensuales de `Inputs/raw`.
+
 ## Uso
 
 ```bash

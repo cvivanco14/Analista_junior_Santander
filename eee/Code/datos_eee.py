@@ -238,6 +238,22 @@ def _ocr():
     return _OCR
 
 
+_AVISO_OCR = False
+
+
+def _hay_ocr():
+    """¿Está rapidocr? Si no, las distribuciones se leen sin OCR (altura de barras + plantillas de glifos)."""
+    global _AVISO_OCR
+    try:
+        _ocr()
+        return True
+    except ImportError:
+        if not _AVISO_OCR:
+            print("  (sin rapidocr_onnxruntime: distribuciones leídas por altura de barras y plantillas de glifos)")
+            _AVISO_OCR = True
+        return False
+
+
 def _ocr_textos(img):
     """[(texto, x_centro, y_centro)] de una imagen (array RGB)."""
     res, _ = _ocr()(img)
@@ -329,8 +345,9 @@ def _texto_ocr_rotulo(t):
     return t if set(t) <= _CARACTERES and _parse_etiqueta(t) else None
 
 
-def _analizar_imagen(png):
-    """Barras, % y glifos del eje X de un gráfico (primera pasada, con OCR)."""
+def _analizar_imagen(png, con_ocr=True):
+    """Barras, % y glifos del eje X de un gráfico. Sin OCR (con_ocr=False) el % queda en None y se calcula
+    después desde la altura de las barras (parten de 0% y suman 100%)."""
     from PIL import Image
     im = Image.open(BytesIO(png)).convert("RGB")
     a = np.asarray(im).astype(int)
@@ -339,7 +356,7 @@ def _analizar_imagen(png):
         return None
     base = max(b[3] for b in barras)
     gris = np.asarray(im.convert("L")).astype(int)
-    textos = _ocr_textos(np.asarray(im))
+    textos = _ocr_textos(np.asarray(im)) if con_ocr else []
     # Escala del eje Y a partir de sus rótulos (0%, 20%, 40%...): y = c + s * pct
     ticks = [(_num(t), yc) for t, xc, yc, *_ in textos
              if xc < barras[0][0] and re.fullmatch(r"\d+%", t.replace(" ", ""))]
@@ -363,7 +380,7 @@ def _analizar_imagen(png):
         glifos = _glifos(gris, base, xa, xb)
         ocr = next((_texto_ocr_rotulo(t) for t, xc, yc, *_ in textos
                     if yc > base + 3 and xa <= xc <= xb and _texto_ocr_rotulo(t)), None)
-        filas.append({"pct": pct, "glifos": glifos, "ocr": ocr})
+        filas.append({"pct": pct, "alto": base - top + 1, "glifos": glifos, "ocr": ocr})
     return filas
 
 
@@ -403,12 +420,31 @@ def _leer_glifos(glifos, chars, vecs):
     return texto
 
 
+_BORDE_PX = 2
+
+
+def _k_por_altura(filas, n):
+    """Respuestas por tramo desde la altura de las barras: % = altura / suma de alturas; se reparte N por
+    restos mayores para que la suma sea exactamente N."""
+    # el relleno detectado no incluye el borde de la barra: +2 px (calibrado contra el OCR: 92 de 92 gráficos
+    # iguales con cualquier valor entre 1 y 4 px)
+    altos = np.array([max(f.get("alto", 0), 0) + _BORDE_PX for f in filas], dtype=float)
+    if altos.sum() <= 0 or not n:
+        return [0] * len(filas)
+    exacto = altos / altos.sum() * n
+    k = np.floor(exacto).astype(int)
+    for i in np.argsort(-(exacto - k))[: n - k.sum()]:
+        k[i] += 1
+    return [int(x) for x in k]
+
+
 def _armar_distribucion(filas, n, chars, vecs):
     out = []
-    for f in filas:
+    k_alto = _k_por_altura(filas, n) if any(f["pct"] is None for f in filas) else None
+    for i, f in enumerate(filas):
         texto = _leer_glifos(f["glifos"], chars, vecs) or f["ocr"]
         pe = _parse_etiqueta(texto) if texto else None
-        k = int(round((f["pct"] or 0) * n / 100))
+        k = k_alto[i] if k_alto else int(round((f["pct"] or 0) * n / 100))
         out.append({"op": pe[0] if pe else None, "valor": pe[1] if pe else None, "k": k,
                     "pct": round(100 * k / n, 1) if n else round(f["pct"] or 0, 1)})
     for o in out:
@@ -456,23 +492,25 @@ def distribuciones(periodo, solo=None, forzar=False):
     pedidos = [g for g in (solo or res.index) if g in res.index]
     faltan = [g for g in pedidos if g not in hecho]
     if faltan:
-        try:
-            _ocr()
-        except ImportError:
-            print("  aviso: falta rapidocr_onnxruntime (python -m pip install rapidocr_onnxruntime);"
-                  " la minuta sale sin distribuciones.")
+        con_ocr = _hay_ocr()
+        chars, vecs = _cargar_plantillas()
+        if not con_ocr and not chars:
+            print("  aviso: sin rapidocr_onnxruntime ni plantillas (Inputs/glifos_eee.npz): la minuta sale sin "
+                  "distribuciones.")
             return hecho
         imgs = imagenes_graf(path)
-        analisis = {g: _analizar_imagen(imgs[g]) for g in faltan if g in imgs}
-        chars, vecs = _aprender(analisis.values(), *_cargar_plantillas())
-        _guardar_plantillas(chars, vecs)
+        analisis = {g: _analizar_imagen(imgs[g], con_ocr) for g in faltan if g in imgs}
+        if con_ocr:
+            chars, vecs = _aprender(analisis.values(), chars, vecs)
+            _guardar_plantillas(chars, vecs)
         malos = 0
         for g, filas in analisis.items():
             if filas:
                 hecho[g] = _armar_distribucion(filas, int(res.at[g, "n"]), chars, vecs)
                 malos += not _validar(hecho[g], res.loc[g], periodo, g)
         cache.write_text(json.dumps(hecho, ensure_ascii=False, indent=1), encoding="utf8")
-        print(f"  distribuciones {periodo}: {len(analisis)} gráficos leídos con OCR"
+        print(f"  distribuciones {periodo}: {len(analisis)} gráficos leídos"
+              f" ({'OCR' if con_ocr else 'altura de barras y plantillas, sin OCR'})"
               f" ({malos} con avisos) -> {cache.name}")
     return {g: hecho[g] for g in pedidos if g in hecho}
 
@@ -538,3 +576,18 @@ def leer_evolucion(path):
         vals = {per: pd.to_numeric(df.iat[i, j], errors="coerce") for j, per in cols.items()}
         filas[(num, etiqueta)] = vals
     return pd.DataFrame(filas).T
+
+
+def evolucion_desde_planillas(periodo, meses=36):
+    """Como leer_evolucion, pero con las medianas de las planillas "Datos mensuales" que haya en Inputs/raw
+    (cuando falta la planilla de Evolución histórica). None si no hay ninguna."""
+    datos = {}
+    for i in range(meses):
+        per = periodo - i
+        if archivo_datos(per).exists():
+            res = leer_resumen(archivo_datos(per))
+            datos[per] = {(int(n), v): m for n, v, m in zip(res["num"], res["variable"], res["mediana"])}
+    if not datos:
+        return None
+    return pd.DataFrame(datos)[sorted(datos)]
+

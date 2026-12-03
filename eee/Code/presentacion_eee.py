@@ -126,6 +126,14 @@ def df_distribuciones(dist_ant, dist, col_ant, col_act):
 # Presentación
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _marco(series):
+    """DataFrame de series de fechas sin las que faltan (None o vacías); vacío si no queda ninguna."""
+    series = {k: v for k, v in series.items() if v is not None and len(v.dropna())}
+    if not series:
+        return pd.DataFrame(index=pd.DatetimeIndex([]))
+    return pd.DataFrame(series)
+
+
 class Presentacion:
     def __init__(self, periodo, cur, prev, comp, dist, dist_ant, evo, hist, vision, hoy=None):
         self.p, self.cur, self.prev, self.comp = periodo, cur, prev, comp
@@ -330,7 +338,7 @@ class Presentacion:
 
     def inflacion(self):
         s11, s23 = self.evo_serie(1, "En 11 meses"), self.evo_serie(1, "En 23 meses")
-        df = pd.DataFrame({"A 11 meses": s11, "A 23 meses": s23}).dropna(how="all")
+        df = _marco({"A 11 meses": s11, "A 23 meses": s23}).dropna(how="all")
         df["Meta (3%)"] = 3.0
         dd, f23 = self.dist_df(1, "23 meses")
         v = [self.frase(1, "En el mes", "La inflación esperada para el mes", 1) + "; " +
@@ -372,7 +380,7 @@ class Presentacion:
                               decimales=1, nota=NOTA_DIST)))
 
     def tpm(self):
-        df = pd.DataFrame({"Próxima reunión": self.evo_serie(3, "En la siguiente", 24),
+        df = _marco({"Próxima reunión": self.evo_serie(3, "En la siguiente", 24),
                            "En 11 meses": self.evo_serie(3, "Dentro de 11", 24),
                            "En 23 meses": self.evo_serie(3, "Dentro de 23", 24)}).dropna(how="all")
         dd, _ = self.dist_df(3, "Dentro de 23")
@@ -399,7 +407,7 @@ class Presentacion:
         self.datos[f"{self.n:02d} TPM trayectoria"] = dt_
 
     def tipo_cambio(self):
-        df = pd.DataFrame({"En 2 meses": self.evo_serie(4, "Dentro de 2"),
+        df = _marco({"En 2 meses": self.evo_serie(4, "Dentro de 2"),
                            "En 11 meses": self.evo_serie(4, "Dentro de 11")}).dropna(how="all")
         dd, _ = self.dist_df(4, "2 meses")
         v = [self.frase(4, "2 meses", "El tipo de cambio esperado en 2 meses", 0) + "; " +
@@ -415,7 +423,7 @@ class Presentacion:
         p = self.p
         s0 = self.evo_serie(7, f"Diciembre {p.year}", meses=24)
         s1 = self.evo_serie(7, f"Diciembre {p.year + 1}", meses=24)
-        df = pd.DataFrame({f"PIB {p.year}": s0, f"PIB {p.year + 1}": s1}).dropna(how="all")
+        df = _marco({f"PIB {p.year}": s0, f"PIB {p.year + 1}": s1}).dropna(how="all")
         df = df[df.index >= pd.Timestamp(p.year - 1, 1, 1)]
         dd, _ = self.dist_df(7, f"Diciembre {p.year}$")
         v = [self.frase(7, f"Diciembre {p.year}$", f"El crecimiento esperado para {p.year}", 1) + "; " +
@@ -442,7 +450,7 @@ class Presentacion:
         df = pd.DataFrame(filas).set_index("")
         s_inv = self.evo_serie(10, f"Diciembre {p.year}", meses=24)
         s_con = self.evo_serie(9, f"Diciembre {p.year}", meses=24)
-        dl = pd.DataFrame({f"Consumo {p.year}": s_con, f"Inversión {p.year}": s_inv}).dropna(how="all")
+        dl = _marco({f"Consumo {p.year}": s_con, f"Inversión {p.year}": s_inv}).dropna(how="all")
         dl = dl[dl.index >= pd.Timestamp(p.year - 1, 1, 1)]
         v = [self.frase(9, f"Diciembre {p.year}$", f"El consumo privado esperado para {p.year}", 1) + "; " +
              self.frase(9, f"Diciembre {p.year + 1}", f"para {p.year + 1}", 1) + ".",

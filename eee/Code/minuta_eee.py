@@ -95,7 +95,12 @@ def cargar(periodo):
     print(">> Distribuciones de respuestas (OCR de los gráficos del BCCh)")
     dist = D.distribuciones(periodo)
     dist_ant = D.distribuciones(periodo - 1) if prev is not None else {}
-    evo = D.leer_evolucion(D.archivo_evolucion(periodo)) if D.archivo_evolucion(periodo).exists() else None
+    if D.archivo_evolucion(periodo).exists():
+        evo = D.leer_evolucion(D.archivo_evolucion(periodo))
+    else:   # sin la planilla de Evolución histórica: medianas de las planillas mensuales que haya en Inputs/raw
+        evo = D.evolucion_desde_planillas(periodo)
+        print(f"  (sin 'Evolución histórica {D.nombre_mes(periodo)}': evolución armada con "
+              f"{0 if evo is None else evo.shape[1]} planillas mensuales de Inputs/raw)")
     return cur, prev, comp, dist, dist_ant, evo
 
 
@@ -706,12 +711,21 @@ def main():
     ap.add_argument("--sin-presentacion", action="store_true", help="solo el HTML (sin PPTX/PDF)")
     args = ap.parse_args()
     periodo = pd.Period(args.mes, "M") if args.mes else None
+    import descarga_navegador as N
+    recogidas = N.barrer_descargas()          # planillas bajadas a mano que estén en Descargas
+    if recogidas:
+        print(f">> {len(recogidas)} planilla(s) EEE recogidas de Descargas -> Inputs/raw")
     if not args.sin_descarga:
         print(">> Descargando planillas del BCCh")
         try:
             periodo = D.descargar(periodo, MESES_HISTORIA)
-        except Exception as e:  # noqa: BLE001 - se sigue con lo descargado
-            print(f"⚠️ No pude descargar: {e}\n   Sigo con las planillas que ya están en Inputs/raw.")
+        except Exception as e:  # noqa: BLE001 - cortafuego o sin Playwright: se usa el navegador
+            print(f"  Python no pudo descargar ({str(e).splitlines()[0][:120]}).\n"
+                  "  Uso el navegador (cortafuego): se abrirán las planillas que faltan y se recogen de Descargas.")
+            try:
+                periodo = N.descargar(periodo, MESES_HISTORIA)
+            except SystemExit as e2:
+                print(f"⚠️ {e2}\n   Sigo con las planillas que ya están en Inputs/raw.")
     periodo = periodo or D.ultimo_periodo_local()
     if periodo is None or not D.archivo_datos(periodo).exists():
         sys.exit("No hay planilla de la EEE en Inputs/raw.")
