@@ -99,32 +99,26 @@ def dejar_para_la_macro(proyecto: Path, instrucciones) -> None:
 # ------------------------------------------------------------------ pegar en el libro de trabajo
 def actualizar_libro(nuevo: Path, destino: Path) -> Path:
     """Pega las hojas de `nuevo` en `destino` (como las minutas): con Excel (xlwings) si está disponible; si no,
-    con openpyxl y respaldo previo. Si `destino` no existe, se copia `nuevo`."""
+    con openpyxl. Si `destino` no existe, se copia `nuevo`."""
     destino.parent.mkdir(parents=True, exist_ok=True)
     if not destino.exists():
         shutil.copy2(nuevo, destino)
         print(f"Excel: {destino} (nuevo)")
         return destino
-    respaldo = destino.parent / "respaldo" / f"{destino.stem}_{pd.Timestamp.today():%Y%m%d_%H%M}{destino.suffix}"
-    respaldo.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        shutil.copy2(destino, respaldo)
-    except PermissionError:
-        pass
     try:
         _pegar_con_excel(nuevo, destino)
-        print(f"Excel: {destino} (actualizado con Excel; respaldo en {respaldo.parent})")
+        print(f"Excel: {destino} (actualizado con Excel)")
     except PermissionError as e:
         sys.exit(str(e))
     except Exception as e:  # noqa: BLE001 - sin xlwings / Excel: openpyxl
         if not isinstance(e, ImportError):
             print(f"  Aviso: no pude usar Excel ({str(e)[:80]}); actualizo con openpyxl, que puede perder gráficos "
-                  f"o imágenes de otras hojas. Respaldo: {respaldo}")
+                  "o imágenes de otras hojas.")
         try:
             _pegar_con_openpyxl(nuevo, destino)
         except PermissionError:
             sys.exit(f"No pude guardar {destino}: está abierto. Ciérralo y vuelve a correr.")
-        print(f"Excel: {destino} (actualizado; respaldo en {respaldo})")
+        print(f"Excel: {destino} (actualizado)")
     return destino
 
 

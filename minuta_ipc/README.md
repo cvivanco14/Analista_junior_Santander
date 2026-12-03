@@ -39,7 +39,7 @@ python minuta_ipc.py --via-excel     # cortafuego: Excel descarga (automático s
   Estilo` en SharePoint; variable `FORMATO_GRAFICOS_DIR` para otra ruta): portada, principales resultados, Cuadros 1 y
   2 como tablas nativas y los gráficos, dos por lámina.
 - **`Base_IPC.xlsx`** es la base de datos del IPC, **sin proyecciones** (esas están en
-  `proyeccion_ipc/Outputs/Base_Proyecciones_IPC.xlsx`). No se reescribe (respaldo previo en `Outputs/respaldo/`):
+  `proyeccion_ipc/Outputs/Base_Proyecciones_IPC.xlsx`). No se reescribe:
   - la minuta pega las hojas `Cuadro 1`, `Cuadro 2` (como en el PDF) y `Velocidad` (índices desestacionalizados y
     velocidad), completas desde A1;
   - escribe los índices publicados de los últimos 12 meses en `Indices` (172 subclases) y `Productos` (283 productos),
