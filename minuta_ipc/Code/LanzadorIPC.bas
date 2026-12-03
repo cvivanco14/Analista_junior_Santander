@@ -13,7 +13,7 @@ Option Explicit
 '      script de Python en cada corrida).
 '   2. Corre el script con --desde-macro (sin red). El script deja en <proyecto>\Outputs\temporal\pegar.txt
 '      qué libro de resultados va en qué libro de trabajo (Base_IPC.xlsx).
-'   3. Abre el libro de trabajo (Base_IPC.xlsx o Base_Proyecciones_IPC.xlsx; o usa el que esté abierto), guarda un respaldo en Outputs\respaldo\ y pega hoja por hoja
+'   3. Abre el libro de trabajo (Base_IPC.xlsx o Base_Proyecciones_IPC.xlsx; o usa el que esté abierto), guarda un respaldo en Outputs\respaldo\ (solo Base_Proyecciones_IPC) y pega hoja por hoja
 '      (fórmulas y valores desde A1, sin formato: se respetan los colores del libro; solo el formato de número). Las hojas que no genera el script, y las columnas a la derecha de
 '      lo que escribe, no se tocan. Guarda ese mismo libro (no lo reemplaza).
 '
@@ -70,7 +70,7 @@ Private Sub Actualizar(ByVal proyecto As String, ByVal script As String, ByVal c
 
     If Not mSilencioso Then
         If MsgBox("Se descargarán los datos, se correrá " & script & " y se actualizará su libro de trabajo " & _
-                  "(Base_IPC o Base_Proyecciones_IPC, con respaldo previo)." & vbCrLf & vbCrLf & "Carpeta: " & carpeta & vbCrLf & vbCrLf & _
+                  "(Base_IPC, o Base_Proyecciones_IPC con respaldo previo)." & vbCrLf & vbCrLf & "Carpeta: " & carpeta & vbCrLf & vbCrLf & _
                   "¿Continuar?", vbQuestion + vbOKCancel, TITULO) <> vbOK Then Exit Sub
     End If
 
@@ -277,8 +277,10 @@ Private Function PegarSegunInstrucciones(ByVal carpeta As String) As String
                 PegarSegunInstrucciones = "ERROR:" & mMensajeDestino & vbCrLf & "Los resultados quedaron en " & campos(0)
                 Exit Function
             End If
-            mPaso = "respaldo de " & destino.Name
-            RespaldarLibro destino, Padre(campos(1))
+            If LCase(destino.Name) <> "base_ipc.xlsx" Then     ' la minuta (Base_IPC) no guarda respaldo
+                mPaso = "respaldo de " & destino.Name
+                RespaldarLibro destino, Padre(campos(1))
+            End If
             If UBound(campos) >= 2 Then
                 If Trim(campos(2)) = "celdas" Then
                     mPaso = "actualizar celdas en " & destino.Name
