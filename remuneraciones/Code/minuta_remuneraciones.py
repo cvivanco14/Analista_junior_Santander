@@ -550,7 +550,8 @@ def guardar_base(df, ruta=EXCEL, desde=DESDE_GRAFICO):
 
 FIGURAS = INPUTS / "Figuras"              # imágenes de las figuras (documento y presentación)
 IRL_BASE = OUT / "IRL_Base.xlsx"             # datos de la minuta (solo se escriben sus columnas)
-MANUAL_ESTILO = Path("Administrativos") / "Manual de Estilo"
+# carpeta de formato_graficos.py: 00_Administrativos\Manual de Estilo (y el nombre anterior, Administrativos)
+MANUALES_ESTILO = [Path("00_Administrativos") / "Manual de Estilo", Path("Administrativos") / "Manual de Estilo"]
 BIBLIOTECA = Path("Estudios - Documentos") / "General"
 ICLOUD = Path.home() / "Library" / "Mobile Documents" / "com~apple~CloudDocs"
 
@@ -584,13 +585,13 @@ def _raices_sincronizadas():
 
 
 def _formato_en(raiz, profundidad=6):
-    rutas = [raiz / BIBLIOTECA / MANUAL_ESTILO, raiz / "General" / MANUAL_ESTILO, raiz / MANUAL_ESTILO]
+    rutas = [b / m for m in MANUALES_ESTILO for b in (raiz / BIBLIOTECA, raiz / "General", raiz)]
     try:
         subs = sorted(p for p in raiz.iterdir() if p.is_dir() and not p.name.startswith("."))
     except OSError:
         subs = []
     for sub in subs:
-        rutas += [sub / BIBLIOTECA / MANUAL_ESTILO, sub / "General" / MANUAL_ESTILO, sub / MANUAL_ESTILO]
+        rutas += [b / m for m in MANUALES_ESTILO for b in (sub / BIBLIOTECA, sub / "General", sub)]
     for r in rutas:
         if (r / "formato_graficos.py").is_file():
             return r
@@ -612,7 +613,7 @@ def _importar_formato():
     """formato_graficos (Manual de Estilo) o None si no se encuentra (entonces no se arma la presentación)."""
     candidatos = [Path(os.environ["FORMATO_GRAFICOS_DIR"])] if os.environ.get("FORMATO_GRAFICOS_DIR") else []
     for p in [CODE, *CODE.parents]:
-        candidatos += [p / MANUAL_ESTILO, p / "formato"]
+        candidatos += [p / m for m in MANUALES_ESTILO] + [p / "formato"]
     carpeta = next((c for c in candidatos if (c / "formato_graficos.py").is_file()), None)
     if carpeta is None:
         carpeta = next((c for c in map(_formato_en, _raices_sincronizadas()) if c), None)
@@ -1550,7 +1551,7 @@ class Minuta:
         """Mismos textos, cuadro y figuras del documento, con formato_graficos.py."""
         fg = _importar_formato()
         if fg is None:
-            print("  ⚠️ No encontré formato_graficos.py (Manual de Estilo): no se genera la presentación.\n"
+            print("  ⚠️ No encontré formato_graficos.py (00_Administrativos\\Manual de Estilo): no se genera la presentación.\n"
                   "     Para indicar la carpeta: variable FORMATO_GRAFICOS_DIR.")
             return None
         from pptx.dml.color import RGBColor
