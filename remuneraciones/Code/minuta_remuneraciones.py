@@ -1047,12 +1047,30 @@ def hay_internet(url=None):
         return False
 
 
+RUTA_LANZADOR = Path("10_Bases y Analisis") / "Local"   # Lanzador_IPC.xlsm, común a todas las minutas
+
+
 def buscar_lanzador():
-    """Lanzador_IPC.xlsm en la carpeta del proyecto, en su carpeta madre o en una carpeta hermana (minuta_ipc...)."""
-    for c in (PROYECTO, PROYECTO.parent):
-        if (c / NOMBRE_LANZADOR).exists():
+    """Lanzador_IPC.xlsm (común a todas las minutas; va en ...\\General\\10_Bases y Analisis\\Local): en la carpeta
+    del proyecto o en cualquiera de sus carpetas superiores, en una carpeta hermana o, si no, en esa ruta dentro de
+    la carpeta sincronizada de OneDrive/SharePoint (Santander Office 365)."""
+    for c in (PROYECTO, *PROYECTO.parents):
+        if (c / NOMBRE_LANZADOR).is_file():
             return c / NOMBRE_LANZADOR
-    return next(iter(sorted(PROYECTO.parent.glob(f"*/{NOMBRE_LANZADOR}"))), None)
+    hermano = next(iter(sorted(PROYECTO.parent.glob(f"*/{NOMBRE_LANZADOR}"))), None)
+    if hermano is not None:
+        return hermano
+    casa = Path.home()
+    for base in (casa, casa / "Library" / "CloudStorage"):
+        if not base.is_dir():
+            continue
+        for raiz in sorted(base.iterdir()):
+            if raiz.is_dir() and re.search(r"santander|onedrive|sharepoint", raiz.name, re.I):
+                for c in (raiz / "Estudios - Documentos" / "General" / RUTA_LANZADOR, raiz / "General" / RUTA_LANZADOR,
+                          raiz / RUTA_LANZADOR):
+                    if (c / NOMBRE_LANZADOR).is_file():
+                        return c / NOMBRE_LANZADOR
+    return None
 
 
 def usar_excel(forzar=False):
@@ -1072,9 +1090,10 @@ def correr_via_excel(script, argumentos=()):
     --desde-macro y pega en IRL_Base.xlsx. Requiere Windows, Excel y pywin32 (viene con Anaconda)."""
     lanz = buscar_lanzador()
     if lanz is None:
-        sys.exit(f"No encuentro {NOMBRE_LANZADOR} (ni en {PROYECTO}, ni en {PROYECTO.parent}, ni en sus carpetas). "
-                 "Es el mismo lanzador de la Minuta IPC: déjalo en la carpeta que contiene remuneraciones "
-                 "(y minuta_ipc), o créalo importando minuta_ipc\\Code\\LanzadorIPC.bas (Alt+F11 > Archivo > Importar).")
+        sys.exit(f"No encuentro {NOMBRE_LANZADOR}. "
+                 "Debe estar en ...\\General\\10_Bases y Analisis\\Local (común a todas las minutas). Si no existe: libro "
+                 "en blanco, importa minuta_ipc\\Code\\LanzadorIPC.bas (Alt+F11 > Archivo > Importar) y guárdalo ahí "
+                 f"como {NOMBRE_LANZADOR}.")
     try:
         import win32com.client
     except ImportError:

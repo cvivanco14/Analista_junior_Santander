@@ -58,6 +58,7 @@ import base64
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -3134,12 +3135,30 @@ def _hay_internet():
         return False
 
 
+RUTA_LANZADOR = Path("10_Bases y Analisis") / "Local"   # Lanzador_IPC.xlsm, común a todas las minutas
+
+
 def _lanzador():
-    """Lanzador_IPC.xlsm en esta carpeta, en la de la minuta, en su carpeta madre o en una carpeta hermana."""
-    for c in (PROYECTO, *([_MINUTA] if _MINUTA else []), PROYECTO.parent):
-        if (c / NOMBRE_LANZADOR).exists():
+    """Lanzador_IPC.xlsm (común a todas las minutas; va en ...\\General\\10_Bases y Analisis\\Local): en la carpeta
+    del proyecto o en cualquiera de sus carpetas superiores, en una carpeta hermana o, si no, en esa ruta dentro de
+    la carpeta sincronizada de OneDrive/SharePoint (Santander Office 365)."""
+    for c in (PROYECTO, *([_MINUTA] if _MINUTA else []), *PROYECTO.parents):
+        if (c / NOMBRE_LANZADOR).is_file():
             return c / NOMBRE_LANZADOR
-    return next(iter(sorted(PROYECTO.parent.glob(f"*/{NOMBRE_LANZADOR}"))), None)
+    hermano = next(iter(sorted(PROYECTO.parent.glob(f"*/{NOMBRE_LANZADOR}"))), None)
+    if hermano is not None:
+        return hermano
+    casa = Path.home()
+    for base in (casa, casa / "Library" / "CloudStorage"):
+        if not base.is_dir():
+            continue
+        for raiz in sorted(base.iterdir()):
+            if raiz.is_dir() and re.search(r"santander|onedrive|sharepoint", raiz.name, re.I):
+                for c in (raiz / "Estudios - Documentos" / "General" / RUTA_LANZADOR, raiz / "General" / RUTA_LANZADOR,
+                          raiz / RUTA_LANZADOR):
+                    if (c / NOMBRE_LANZADOR).is_file():
+                        return c / NOMBRE_LANZADOR
+    return None
 
 
 def correr_via_excel(argumentos=()):
@@ -3148,9 +3167,10 @@ def correr_via_excel(argumentos=()):
     Requiere Windows, Excel y pywin32 (viene con Anaconda)."""
     lanz = _lanzador()
     if lanz is None:
-        sys.exit(f"No encuentro {NOMBRE_LANZADOR} (ni en {PROYECTO} ni en {PROYECTO.parent}): crea un libro en "
-                 "blanco, importa minuta_ipc\\Code\\LanzadorIPC.bas (Alt+F11 > Archivo > Importar) y guárdalo como "
-                 f"{NOMBRE_LANZADOR} en la carpeta que contiene minuta_ipc y proyeccion_ipc.")
+        sys.exit(f"No encuentro {NOMBRE_LANZADOR}. "
+                 "Debe estar en ...\\General\\10_Bases y Analisis\\Local (común a todas las minutas). Si no existe: libro "
+                 "en blanco, importa minuta_ipc\\Code\\LanzadorIPC.bas (Alt+F11 > Archivo > Importar) y guárdalo ahí "
+                 f"como {NOMBRE_LANZADOR}.")
     try:
         import win32com.client
     except ImportError:

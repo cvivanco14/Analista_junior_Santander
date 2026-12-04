@@ -42,8 +42,9 @@ Cuadro 1 y en la hoja `Léeme` de `IRL_Base.xlsx`. Las URLs están en `URLS`, al
 
 ## Cortafuego (como en la Minuta IPC)
 
-Si Python no tiene internet y está `Lanzador_IPC.xlsm` (el mismo lanzador de la Minuta IPC, en la
-carpeta que contiene `remuneraciones` y `minuta_ipc`), el script lo abre en un Excel oculto:
+Si Python no tiene internet y está `Lanzador_IPC.xlsm` (el mismo lanzador de todas las minutas, en
+`...\General\10_Bases y Analisis\Local`; el script lo busca en sus carpetas superiores y en esa ruta de
+OneDrive/SharePoint), el script lo abre en un Excel oculto:
 
 1. Excel descarga los 7 archivos listados en `Inputs/descargas_macro.csv` (lo escribe el script).
 2. Vuelve a correr `minuta_remuneraciones.py --desde-macro` (sin red): documento y presentación como siempre;

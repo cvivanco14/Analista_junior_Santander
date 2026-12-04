@@ -69,8 +69,9 @@ python minuta_ipc.py --via-excel     # cortafuego: Excel descarga (automático s
 Si Python no tiene internet, la descarga la hace Excel con un libro lanzador (el mismo para la minuta y la proyección):
 
 1. **Una vez:** libro en blanco → Alt+F11 → *Archivo* → *Importar archivo…* → `Code/LanzadorIPC.bas` → guardarlo
-   como *Libro de Excel habilitado para macros* con el nombre `Lanzador_IPC.xlsm` en la carpeta que contiene
-   `minuta_ipc` y `proyeccion_ipc` (o dentro de una de ellas).
+   como *Libro de Excel habilitado para macros* con el nombre `Lanzador_IPC.xlsm` en
+   `...\General\10_Bases y Analisis\Local` (común a todas las minutas; el script lo busca en sus carpetas superiores
+   y en esa ruta de OneDrive/SharePoint).
 2. **Cada mes:** `python minuta_ipc.py` desde VS Code o Spyder. Si no hay internet, el script abre Excel oculto con
    el lanzador; la macro descarga lo listado en `Inputs/descargas_macro.csv`, vuelve a correr el script con
    `--desde-macro` (log en `Outputs/temporal/log_macro.txt`) y pega las hojas en `Base_IPC.xlsx`. Requiere `pywin32`

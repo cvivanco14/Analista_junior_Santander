@@ -22,8 +22,8 @@ Option Explicit
 ' Excel oculto cuando Python no tiene internet (función EjecutarDesdePython).
 '
 ' Instalación (una vez): libro en blanco > Alt+F11 > Archivo > Importar archivo... > LanzadorIPC.bas > guardar como
-' "Libro de Excel habilitado para macros" con el nombre Lanzador_IPC.xlsm en la carpeta que contiene minuta_ipc y
-' proyeccion_ipc (o dentro de cualquiera de las dos).
+' "Libro de Excel habilitado para macros" con el nombre Lanzador_IPC.xlsm en ...\General\10_Bases y Analisis\Local
+' (común a todas las minutas: los scripts lo buscan en sus carpetas superiores y en esa ruta de OneDrive).
 '
 ' Variables de entorno (opcionales):
 '   BCCH_USER / BCCH_PASS   usuario y clave de la API de la BDE (series macro de la proyección).

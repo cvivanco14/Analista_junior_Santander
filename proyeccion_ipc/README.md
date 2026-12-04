@@ -56,8 +56,9 @@ mismo de la Minuta IPC (macro `minuta_ipc/Code/LanzadorIPC.bas`, con `Actualizar
 `ActualizarProyeccionIPC`).
 
 1. **Una vez:** libro en blanco → Alt+F11 → *Archivo* → *Importar archivo…* → `minuta_ipc/Code/LanzadorIPC.bas` →
-   guardarlo como *Libro de Excel habilitado para macros* con el nombre `Lanzador_IPC.xlsm` en la carpeta que
-   contiene `minuta_ipc` y `proyeccion_ipc` (o dentro de una de ellas).
+   guardarlo como *Libro de Excel habilitado para macros* con el nombre `Lanzador_IPC.xlsm` en
+   `...\General\10_Bases y Analisis\Local` (común a todas las minutas; el script lo busca en sus carpetas
+   superiores y en esa ruta de OneDrive/SharePoint).
 2. **Cada mes, desde VS Code o Spyder:** `python Code/proyeccion_ipc.py`. Si Python no tiene internet, el script
    abre Excel oculto con el lanzador; la macro descarga lo listado en `Inputs/descargas_macro.csv` (IPC del INE,
    series de la BDE si existen `BCCH_USER` y `BCCH_PASS`, y búsquedas de supermercados), vuelve a correr el script
