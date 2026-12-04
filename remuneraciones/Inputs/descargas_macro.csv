@@ -1,0 +1,8 @@
+tipo;url;archivo
+INE;https://www.ine.gob.cl/docs/default-source/ocupacion-y-desocupacion/cuadros-estadisticos/series-vigentes/ajuste_estacional.xlsx?sfvrsn=617886e6_107;Inputs\ajuste_estacional.xlsx
+INE;https://www.ine.gob.cl/docs/default-source/ocupacion-y-desocupacion/cuadros-estadisticos/series-vigentes/horas.xlsx?sfvrsn=d294ce0e_171;Inputs\horas.xlsx
+INE;https://www.ine.gob.cl/docs/default-source/sueldos-y-salarios/cuadros-estadisticos/ir-icl-base-anual-2023-100/series-empalmadas/tabulado_ir_empalmado.xlsx?sfvrsn=9bb59cb4_43;Inputs\tabulado_ir_empalmado.xlsx
+INE;https://www.ine.gob.cl/docs/default-source/sueldos-y-salarios/cuadros-estadisticos/ir-icl-base-anual-2023-100/series-empalmadas/tabulado_icl_empalmado.xlsx?sfvrsn=28e08211_45;Inputs\tabulado_icl_empalmado.xlsx
+INE;https://www.ine.gob.cl/docs/default-source/sueldos-y-salarios/cuadros-estadisticos/ir-icl-base-anual-2023-100/series-empalmadas/tabulado_ir_real_empalmado.xlsx?sfvrsn=6f1d912d_43;Inputs\tabulado_ir_real_empalmado.xlsx
+INE;https://www.ine.gob.cl/docs/default-source/sueldos-y-salarios/cuadros-estadisticos/ir-icl-base-anual-2023-100/series-empalmadas-desestacionalizadas/tabulado_ir_icl_nominal_general_empalmado_desestacionalizado.xlsx?sfvrsn=6f7d86b7_65;Inputs\tabulado_ir_icl_nominal_general_empalmado_desestacionalizado.xlsx
+INE;https://www.ine.gob.cl/docs/default-source/sueldos-y-salarios/cuadros-estadisticos/ir-icl-base-anual-2023-100/series-empalmadas-desestacionalizadas/tabulado_ir_real_general_empalmado_desestacionalizado.xlsx?sfvrsn=c6a67c32_68;Inputs\tabulado_ir_real_general_empalmado_desestacionalizado.xlsx

@@ -7,6 +7,7 @@ Option Explicit
 ' Macros (botones):
 '   ActualizarMinutaIPC       minuta_ipc\Code\minuta_ipc.py         (datos del INE del día 8 y la minuta)
 '   ActualizarProyeccionIPC   proyeccion_ipc\Code\proyeccion_ipc.py (modelos y nowcast)
+' También lo usa remuneraciones\Code\minuta_remuneraciones.py (cortafuego: descarga del INE y pegado en IRL_Base.xlsx).
 '
 ' Cada una:
 '   1. Descarga con Excel (MSXML2.XMLHTTP) todo lo que lista <proyecto>\Inputs\descargas_macro.csv (lo escribe el
@@ -277,7 +278,7 @@ Private Function PegarSegunInstrucciones(ByVal carpeta As String) As String
                 PegarSegunInstrucciones = "ERROR:" & mMensajeDestino & vbCrLf & "Los resultados quedaron en " & campos(0)
                 Exit Function
             End If
-            If LCase(destino.Name) <> "base_ipc.xlsx" Then     ' la minuta (Base_IPC) no guarda respaldo
+            If LCase(destino.Name) <> "base_ipc.xlsx" And LCase(destino.Name) <> "irl_base.xlsx" Then   ' Base_IPC e IRL_Base (minutas) sin respaldo
                 mPaso = "respaldo de " & destino.Name
                 RespaldarLibro destino, Padre(campos(1))
             End If

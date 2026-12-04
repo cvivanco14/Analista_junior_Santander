@@ -1015,6 +1015,104 @@ def _grafico_figura(lam, spec, x, y, w, h, fuente="Arial"):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Cortafuego (como en la Minuta IPC): si Python no tiene internet, la descarga la hace Excel
+# ─────────────────────────────────────────────────────────────────────────────
+# El script abre Lanzador_IPC.xlsm (macro minuta_ipc/Code/LanzadorIPC.bas) en un Excel oculto; la macro descarga
+# lo listado en Inputs/descargas_macro.csv, vuelve a llamar a este script con --desde-macro (sin red) y pega en
+# IRL_Base.xlsx las hojas que deja el script (solo sus columnas: las demás, como las fórmulas desde AF, no se tocan).
+
+NOMBRE_LANZADOR = "Lanzador_IPC.xlsm"
+MANIFIESTO = INPUTS / "descargas_macro.csv"     # qué descarga la macro de Excel
+TEMPORAL = OUT / "temporal"                     # resultados que pega la macro (se borra al terminar)
+
+
+def escribir_manifiesto():
+    """Inputs/descargas_macro.csv: una fila por archivo del INE (tipo;url;archivo relativo a la carpeta)."""
+    MANIFIESTO.parent.mkdir(parents=True, exist_ok=True)
+    filas = [("INE", url, f"Inputs\\{nombre}") for nombre, url in URLS.items()]
+    pd.DataFrame(filas, columns=["tipo", "url", "archivo"]).to_csv(MANIFIESTO, index=False, sep=";",
+                                                                  encoding="utf-8")
+
+
+def hay_internet(url=None):
+    """¿Python puede bajar un archivo del INE? (un .xlsx empieza con 'PK')."""
+    url = url or next(iter(URLS.values()))
+    try:
+        r = requests.get(url, timeout=20, headers={"User-Agent": "Mozilla/5.0"}, stream=True)
+        ok = r.status_code == 200 and r.raw.read(2) == b"PK"
+        r.close()
+        return ok
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def buscar_lanzador():
+    """Lanzador_IPC.xlsm en la carpeta del proyecto, en su carpeta madre o en una carpeta hermana (minuta_ipc...)."""
+    for c in (PROYECTO, PROYECTO.parent):
+        if (c / NOMBRE_LANZADOR).exists():
+            return c / NOMBRE_LANZADOR
+    return next(iter(sorted(PROYECTO.parent.glob(f"*/{NOMBRE_LANZADOR}"))), None)
+
+
+def usar_excel(forzar=False):
+    """¿Correr a través de Excel? Si se pide (--via-excel) o si Python no tiene internet y hay lanzador (Windows)."""
+    if forzar:
+        return True
+    if sys.platform != "win32" or buscar_lanzador() is None:
+        return False
+    if hay_internet():
+        return False
+    print("  Python no tiene acceso a internet (cortafuego): se descarga a través de Excel.")
+    return True
+
+
+def correr_via_excel(script, argumentos=()):
+    """Abre el lanzador en un Excel oculto y corre EjecutarDesdePython: Excel descarga, llama al script con
+    --desde-macro y pega en IRL_Base.xlsx. Requiere Windows, Excel y pywin32 (viene con Anaconda)."""
+    lanz = buscar_lanzador()
+    if lanz is None:
+        sys.exit(f"No encuentro {NOMBRE_LANZADOR} (ni en {PROYECTO}, ni en {PROYECTO.parent}, ni en sus carpetas). "
+                 "Es el mismo lanzador de la Minuta IPC: déjalo en la carpeta que contiene remuneraciones "
+                 "(y minuta_ipc), o créalo importando minuta_ipc\\Code\\LanzadorIPC.bas (Alt+F11 > Archivo > Importar).")
+    try:
+        import win32com.client
+    except ImportError:
+        sys.exit("Falta pywin32 para manejar Excel desde Python (viene con Anaconda): pip install pywin32")
+    print(f"  Excel (oculto) con {lanz.name}: descargas, {script} y pegado en IRL_Base.xlsx; tarda unos minutos…")
+    xl = win32com.client.DispatchEx("Excel.Application")
+    xl.Visible = False
+    xl.DisplayAlerts = False
+    wb, res = None, ""
+    try:
+        wb = xl.Workbooks.Open(str(lanz), 0, True)            # sin actualizar vínculos, solo lectura
+        res = xl.Run(f"'{lanz.name}'!EjecutarDesdePython", str(PROYECTO), sys.executable, script,
+                     " ".join(argumentos)) or ""
+    finally:
+        if wb is not None:
+            wb.Close(False)
+        xl.Quit()
+    for linea in str(res).replace("\r", "").split("\n"):
+        if linea.strip():
+            print(f"  {linea}")
+    print(f"  Detalle de la corrida de Python en {TEMPORAL / 'log_macro.txt'}")
+    if "Actualización terminada" not in str(res):
+        sys.exit("La actualización a través de Excel no terminó bien (ver mensajes arriba).")
+
+
+def dejar_para_la_macro(hojas):
+    """Con --desde-macro (Excel corriendo la macro), no se abre IRL_Base.xlsx: las hojas van a
+    Outputs/temporal/IRL_Base_minuta.xlsx y Outputs/temporal/pegar.txt le dice a la macro que las pegue en
+    IRL_Base.xlsx (cada hoja desde A1, solo sus columnas y filas)."""
+    nuevo = TEMPORAL / "IRL_Base_minuta.xlsx"
+    TEMPORAL.mkdir(parents=True, exist_ok=True)
+    if nuevo.exists():
+        nuevo.unlink()
+    escribir_irl_base(hojas, nuevo)
+    (TEMPORAL / "pegar.txt").write_text(f"{nuevo.resolve()};{IRL_BASE.resolve()};hojas", encoding="utf-8")
+    return nuevo
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # IRL_Base.xlsx: escribe solo en sus columnas (conserva el resto del libro)
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -1597,13 +1695,16 @@ class Minuta:
         return hojas
 
     # ---- armar y guardar
-    def construir(self):
+    def construir(self, desde_macro=False):
         OUT.mkdir(parents=True, exist_ok=True)
         _archivar_anteriores()
         print(f"  ✅ Figuras: {FIGURAS}")
         print(f"  ✅ Documento: {self.documento()}")
         self.presentacion()
-        print(f"  ✅ IRL_Base: {escribir_irl_base(self.hojas_irl())}")
+        if desde_macro:   # Excel está corriendo la macro: ella pega las hojas en IRL_Base.xlsx
+            print(f"  ✅ Hojas de IRL_Base en {dejar_para_la_macro(self.hojas_irl())} (la macro las pega en {IRL_BASE})")
+        else:
+            print(f"  ✅ IRL_Base: {escribir_irl_base(self.hojas_irl())}")
 
 
 def _partes_negrita(texto):
@@ -1618,14 +1719,23 @@ def _partes_negrita(texto):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--sin-descarga", action="store_true", help="usa los archivos del INE que ya están en Inputs")
+    p.add_argument("--via-excel", action="store_true",
+                   help="cortafuego: Excel (oculto) descarga y corre todo (automático si Python no tiene internet "
+                        "y existe Lanzador_IPC.xlsm)")
+    p.add_argument("--desde-macro", action="store_true",
+                   help="sin red: usa lo que descargó la macro de Excel; la macro pega en IRL_Base.xlsx")
     args, _ = p.parse_known_args()   # parse_known_args: Spyder agrega sus propios argumentos
     print("=" * 60 + "\n  Minuta de Remuneraciones\n" + "=" * 60)
+    escribir_manifiesto()
+    if not (args.sin_descarga or args.desde_macro) and usar_excel(args.via_excel):
+        correr_via_excel(Path(__file__).name)
+        sys.exit(0)
     print("  1) Datos del INE")
-    datos = cargar(descarga=not args.sin_descarga)
+    datos = cargar(descarga=not (args.sin_descarga or args.desde_macro))
     faltan = [h for h in ("ajuste_estacional", "horas", "remuneraciones") if h not in datos]
     if faltan:
         sys.exit(f"Faltan datos del INE ({', '.join(faltan)}). Revisa los mensajes de descarga de arriba.")
     print(f"  ✅ Cifras de empleo: {guardar_excel(datos, EXCEL_CIFRAS)}")
     print(f"  ✅ Bases: {guardar_base(masa_salarial(datos))}")
     print("  2) Minuta")
-    Minuta(datos).construir()
+    Minuta(datos).construir(desde_macro=args.desde_macro)

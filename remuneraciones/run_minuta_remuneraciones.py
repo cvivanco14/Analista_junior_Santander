@@ -11,11 +11,13 @@ import sys
 from pathlib import Path
 
 SIN_DESCARGA = False   # True: usa los archivos del INE que ya están en Inputs (no descarga)
+VIA_EXCEL = False      # True: fuerza la descarga a través de Excel (cortafuego; con Lanzador_IPC.xlsm). Si Python no
+                       # tiene internet y está el lanzador, se usa Excel solo, aunque esto quede en False.
 
 SCRIPT = Path(__file__).resolve().parent / "Code" / "minuta_remuneraciones.py"
 
 if __name__ == "__main__":
     print(f"run {SCRIPT.name}")
-    sys.argv = [str(SCRIPT)] + (["--sin-descarga"] if SIN_DESCARGA else [])
+    sys.argv = [str(SCRIPT)] + (["--sin-descarga"] if SIN_DESCARGA else []) + (["--via-excel"] if VIA_EXCEL else [])
     sys.path.insert(0, str(SCRIPT.parent))
     runpy.run_path(str(SCRIPT), run_name="__main__")

@@ -40,6 +40,22 @@ reciente. Si alguno no se puede leer, el script usa STL y lo avisa en la consola
 Cuadro 1 y en la hoja `Léeme` de `IRL_Base.xlsx`. Las URLs están en `URLS`, al inicio de
 `minuta_remuneraciones.py`.
 
+## Cortafuego (como en la Minuta IPC)
+
+Si Python no tiene internet y está `Lanzador_IPC.xlsm` (el mismo lanzador de la Minuta IPC, en la
+carpeta que contiene `remuneraciones` y `minuta_ipc`), el script lo abre en un Excel oculto:
+
+1. Excel descarga los 7 archivos listados en `Inputs/descargas_macro.csv` (lo escribe el script).
+2. Vuelve a correr `minuta_remuneraciones.py --desde-macro` (sin red): documento y presentación como siempre;
+   las hojas de `IRL_Base.xlsx` quedan en `Outputs/temporal/IRL_Base_minuta.xlsx`.
+3. La macro las pega en `IRL_Base.xlsx`, hoja por hoja desde A1 y solo en sus columnas (las columnas a la
+   derecha, como tus fórmulas desde AF de `Datos`, y las hojas propias no se tocan), sin respaldo.
+
+Se activa solo (Windows con Excel y pywin32). Para forzarlo: `VIA_EXCEL = True` en el lanzador
+`run_minuta_remuneraciones.py`, o `python minuta_remuneraciones.py --via-excel`. El detalle de la corrida de
+Python queda en `Outputs/temporal/log_macro.txt`. Si actualizas `minuta_ipc/Code/LanzadorIPC.bas`, vuelve a
+importarlo en `Lanzador_IPC.xlsm` (Alt+F11 > Archivo > Importar).
+
 ## Documento `Minuta_Remuneraciones_<mes>_<año>.pdf`
 
 - Título con el resultado del mes (salarios reales m/m sa y a/a), fecha y autor (Gerencia de Estudios).
