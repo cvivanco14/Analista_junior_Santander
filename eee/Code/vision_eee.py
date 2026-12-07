@@ -122,11 +122,19 @@ def borrador(periodo, cur, prev, dist, dist_ant, evo, hist):
         frase = ("A dos años la mediana sigue anclada en 3%" if anclada
                  else f"A dos años la mediana se ubica en {_pct(i23['mediana'])}, fuera de la meta")
         if p1 is not None:
-            maximo = hist is not None and len(hist) > 3 and p1 >= hist["> 3,0%"].max() - 1e-9
+            maximo = ""
+            if hist is not None and len(hist) > 3:
+                h = hist[hist["mes"] < periodo]
+                antes = h[h["> 3,0%"] >= p1 - 1e-9]
+                if len(antes) == 0:
+                    maximo = f", el mayor nivel desde {_mes(h['mes'].iloc[0])} de {h['mes'].iloc[0].year} (inicio de la serie)"
+                elif (periodo - antes["mes"].iloc[-1]).n > 12:
+                    u = antes["mes"].iloc[-1]
+                    maximo = f", el mayor nivel desde {_mes(u)} de {u.year}"
             if p0 is not None and p1 > p0 + 0.5:
                 frase += (f", pero la proporción de encuestados que espera más de 3% sube a {_pct(p1)} "
                           f"({_pct(p0)} en {mes_ant})")
-                frase += ", el mayor nivel de los últimos 12 meses" if maximo else ""
+                frase += maximo
                 frase += (". Lo leemos como una señal incipiente de pérdida de anclaje que hay que seguir "
                           "de cerca" if anclada else "")
             elif p0 is not None and p1 < p0 - 0.5:

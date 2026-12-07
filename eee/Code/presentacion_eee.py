@@ -3,8 +3,10 @@ r"""
 Presentación de la Minuta EEE en formato Santander (PPTX con gráficos nativos editables + PDF)
 =============================================================================================
 Mismo formato que las minutas IMCE e IPEC (formato_graficos.py de 00_Administrativos\Manual de
-Estilo): portada roja, visión de Estudios, principales resultados, inflación, % de encuestados sobre la
-meta, política monetaria, tipo de cambio, actividad, demanda interna y anexo con todas las preguntas.
+Estilo): portada roja, visión de Estudios, principales resultados, inflación esperada (historia desde 2010),
+distribución de respuestas a 11 y 23 meses, % de encuestados sobre/bajo la meta (historia), TPM efectiva vs
+esperada por la encuesta, tipo de cambio, actividad, consumo e inversión (año en curso y siguiente),
+parámetros estructurales y anexo con todas las preguntas. Todo calculado desde los microdatos (BASE EEE).
 
 La corre minuta_eee.py (no hay que llamarla aparte). Deja en Outputs/:
     Presentación_EEE_<mes>_<año>.pptx, .pdf y _datos.xlsx (datos de cada gráfico)
@@ -19,6 +21,7 @@ import numpy as np
 import pandas as pd
 
 import datos_eee as D
+import microdatos_eee as M
 
 CODE = Path(__file__).resolve().parent
 OUT = D.BASE / "Outputs"
@@ -30,7 +33,10 @@ ICLOUD = Path.home() / "Library" / "Mobile Documents" / "com~apple~CloudDocs"
 TITULO = "EEE"
 AUTOR = "Gerencia de Estudios"      # portada y pie de cada lámina
 FUENTE = "Encuesta de Expectativas Económicas, Banco Central de Chile"
-NOTA_DIST = "Distribución de respuestas leída de los gráficos publicados por el BCCh; tramos extremos abiertos."
+NOTA_DIST = "Respuestas individuales (microdatos BASE EEE); tramos extremos abiertos (≤ / ≥)."
+DESDE_HISTORIA = "2010-01"          # inicio de los gráficos con historia larga
+DESDE_TPM = "2019-01"               # inicio del gráfico de TPM efectiva vs esperada
+GRIS_OSC, AZUL = (90, 90, 90), (0, 90, 160)
 GRIS_ANT = (178, 178, 178)          # mes anterior
 ROJO = (236, 0, 0)                  # mes actual
 
@@ -135,7 +141,9 @@ def _marco(series):
 
 
 class Presentacion:
-    def __init__(self, periodo, cur, prev, comp, dist, dist_ant, evo, hist, vision, hoy=None):
+    def __init__(self, periodo, cur, prev, comp, dist, dist_ant, evo, hist, vision, hoy=None, micro=None,
+                 tpm=None):
+        self.micro, self.tpm_ef = micro, tpm
         self.p, self.cur, self.prev, self.comp = periodo, cur, prev, comp
         self.dist, self.dist_ant, self.evo, self.hist, self.vision = dist, dist_ant, evo, hist, vision
         self.mes, self.mes_ant = MESES[periodo.month - 1], MESES[(periodo - 1).month - 1]
@@ -147,14 +155,15 @@ class Presentacion:
         self.datos = {}
 
     # ---- series
-    def evo_serie(self, n_sec, etiqueta, meses=36):
+    def evo_serie(self, n_sec, etiqueta, meses=36, desde=None):
         if self.evo is None:
             return None
         k = next((i for i in self.evo.index if i[0] == n_sec and i[1].startswith(etiqueta)), None)
         if k is None:
             return None
         s = self.evo.loc[k].astype(float)
-        s = s[s.index <= self.p].tail(meses)
+        s = s[s.index <= self.p]
+        s = s[s.index >= pd.Period(desde, "M")] if desde else s.tail(meses)
         s.index = s.index.to_timestamp()
         return s
 
@@ -232,7 +241,16 @@ class Presentacion:
         if f is None or not self.dist.get(f["graf"]):
             return None, f
         da = self.dist_ant.get(fa["graf"]) if fa is not None else None
-        return df_distribuciones(da, self.dist[f["graf"]], self.col_ant, self.col_act), f
+        da, d = M.agrupar([da, self.dist[f["graf"]]], f["graf"])
+        return df_distribuciones(da, d, self.col_ant, self.col_act), f
+
+    def uno(self, titulo, vinetas):
+        """Lámina con viñetas arriba y espacio para un gráfico a todo el ancho. Devuelve (lámina, y, alto)."""
+        lam = self.lamina(titulo)
+        alto_v = sum(0.6 * -(-len(t if isinstance(t, str) else t[1]) // 140) + 0.35 for t in vinetas)
+        self.vinetas(lam, vinetas, Cm(1.3), Cm(2.4), Cm(31), Cm(alto_v + 0.3), tam=12)
+        y = 2.4 + alto_v + 1.5
+        return lam, Cm(y), Cm(15.3 - y)
 
     # ================================================================ láminas
     def portada(self):
@@ -325,8 +343,10 @@ class Presentacion:
                   (4, "Dentro de 11 meses", "Tipo de cambio en 11 meses ($/US$)"),
                   (7, f"Diciembre {p.year}$", f"PIB {p.year}"),
                   (7, f"Diciembre {p.year + 1}", f"PIB {p.year + 1}"),
-                  (9, f"Diciembre {p.year}", f"Consumo privado {p.year}"),
-                  (10, f"Diciembre {p.year}", f"Inversión (FBCF) {p.year}")]
+                  (9, f"Diciembre {p.year}$", f"Consumo privado {p.year}"),
+                  (9, f"Diciembre {p.year + 1}", f"Consumo privado {p.year + 1}"),
+                  (10, f"Diciembre {p.year}$", f"Inversión (FBCF) {p.year}"),
+                  (10, f"Diciembre {p.year + 1}", f"Inversión (FBCF) {p.year + 1}")]
         filas = []
         for n_sec, pat, nombre in claves:
             r = fila(self.comp, n_sec, pat)
@@ -337,78 +357,146 @@ class Presentacion:
                    "de mes; inflación y PIB en variación anual.")
 
     def inflacion(self):
-        s11, s23 = self.evo_serie(1, "En 11 meses"), self.evo_serie(1, "En 23 meses")
+        """Inflación esperada a 11 y 23 meses con historia larga, sola a todo el ancho."""
+        s11 = self.evo_serie(1, "En 11 meses", desde=DESDE_HISTORIA)
+        s23 = self.evo_serie(1, "En 23 meses", desde=DESDE_HISTORIA)
         df = _marco({"A 11 meses": s11, "A 23 meses": s23}).dropna(how="all")
         df["Meta (3%)"] = 3.0
-        dd, f23 = self.dist_df(1, "23 meses")
         v = [self.frase(1, "En el mes", "La inflación esperada para el mes", 1) + "; " +
-             self.frase(1, "próximo mes", "para el próximo mes", 1)[0:] + ".",
+             self.frase(1, "próximo mes", "para el próximo mes", 1) + ".",
              self.frase(1, "11 meses", "A 11 meses la mediana", 1) + "; " +
-             self.frase(1, "23 meses", "a 23 meses", 1) + "."]
-        self.lamina_dos("Inflación: expectativas a 11 y 23 meses", v,
-                        (self.lineas, df, "IPC medianas", dict(titulo="Inflación esperada (mediana)",
-                                                               unidad="(Var. 12 meses, %)", proyecciones=["Meta (3%)"],
-                                                               etiqueta_ultimo=["A 11 meses", "A 23 meses"],
-                                                               decimales=1)),
-                        (self.barras, dd, "IPC 23m distribucion",
-                         dict(titulo="Inflación a 23 meses: distribución de respuestas", unidad="(% de respuestas)",
-                              decimales=1, nota=NOTA_DIST)))
+             self.frase(1, "23 meses", "a 23 meses", 1) + "; " + self.frase(1, "35 meses", "a 35 meses", 1) + "."]
+        if s11 is not None and len(s11.dropna()) > 12:
+            u = s11.dropna()
+            mayor = u[u >= u.iloc[-1] - 1e-9]
+            mayor = mayor[mayor.index < u.index[-1]]
+            if len(mayor) and (u.index[-1] - mayor.index[-1]).days > 400:
+                v.append(f"La mediana a 11 meses ({num(u.iloc[-1])}%) es la más alta desde "
+                         f"{MESES[mayor.index[-1].month - 1]} de {mayor.index[-1].year}.")
+        lam, y, alto = self.uno("Inflación: expectativas a 11 y 23 meses", v)
+        self.lineas(lam, df, X_UNO, ANCHO_UNO, "IPC medianas", y, alto,
+                    titulo=f"Inflación esperada (mediana), desde {DESDE_HISTORIA[:4]}", unidad="(Var. 12 meses, %)",
+                    proyecciones=["Meta (3%)"], etiqueta_ultimo=["A 11 meses", "A 23 meses"], decimales=1,
+                    meses_entre_etiquetas=12, nota="Mediana de cada encuesta mensual, calculada con los microdatos.")
+
+    def distribuciones_ipc(self):
+        """Distribución de respuestas a 11 y 23 meses: mes anterior vs actual."""
+        d11, f11 = self.dist_df(1, "11 meses")
+        d23, f23 = self.dist_df(1, "23 meses")
+        v = []
+        for f, h in ((f11, "11"), (f23, "23")):
+            if f is None or self.micro is None:
+                continue
+            p3 = self.micro.pct(self.p, f["graf"], ">", 3.0)
+            p3a = self.micro.pct(self.p - 1, f["graf"], ">", 3.0)
+            p32 = self.micro.pct(self.p, f["graf"], ">=", 3.2)
+            v.append(f"A {h} meses: mediana {num(f['mediana'])}% (deciles {num(f['d1'])}%–{num(f['d9'])}%); "
+                     f"{num(p3)}% de los encuestados espera más de 3% ({num(p3a)}% en {self.mes_ant}) y "
+                     f"{num(p32)}% espera 3,2% o más.")
+        self.lamina_dos("Inflación: distribución de respuestas a 11 y 23 meses", v,
+                        (self.barras, d11, "IPC 11m distribucion",
+                         dict(titulo="Inflación a 11 meses", unidad="(% de respuestas)", decimales=1, nota=NOTA_DIST)),
+                        (self.barras, d23, "IPC 23m distribucion",
+                         dict(titulo="Inflación a 23 meses", unidad="(% de respuestas)", decimales=1, nota=NOTA_DIST)))
 
     def umbrales(self):
+        """% de encuestados con inflación a 23 meses sobre 3%, en 3,2% o más y bajo 3%, cada mes."""
         h = self.hist.copy() if self.hist is not None else pd.DataFrame()
         df = None
         if len(h):
-            df = h.set_index(h["mes"].map(lambda p: p.to_timestamp()))[["> 3,0%", "≥ 3,2%"]]
-            df.columns = ["Más de 3,0%", "3,2% o más"]
-        dd, f11 = self.dist_df(1, "11 meses")
+            h = h[h["mes"] >= pd.Period(DESDE_HISTORIA, "M")]
+            df = h.set_index(h["mes"].map(lambda p: p.to_timestamp()))[["> 3,0%", "≥ 3,2%", "< 3,0%"]]
+            df.columns = ["Más de 3%", "3,2% o más", "Menos de 3%"]
         v = []
         if len(h) >= 2:
             u, a = h.iloc[-1], h.iloc[-2]
+            hace12 = h[h["mes"] == self.p - 12]
             v.append(f"El {num(u['> 3,0%'])}% de los encuestados espera una inflación sobre 3% a dos años "
-                     f"({num(a['> 3,0%'])}% en {self.mes_ant}) y el {num(u['≥ 3,2%'])}% espera 3,2% o más; hace "
-                     f"{len(h) - 1} meses era {num(h.iloc[0]['> 3,0%'])}%.")
-        if f11 is not None:
-            v.append(f"A 11 meses, la mediana es {num(f11['mediana'])}% y el rango entre deciles va de "
-                     f"{num(f11['d1'])}% a {num(f11['d9'])}%.")
-        self.lamina_dos("Inflación a dos años: encuestados sobre la meta", v,
-                        (self.lineas, df, "Sobre la meta 23m",
-                         dict(titulo="Encuestados con inflación a 23 meses sobre la meta",
-                              unidad="(% de respuestas)", decimales=0, meses_entre_etiquetas=2,
-                              nota="Calculado desde la distribución de respuestas de cada encuesta.")),
-                        (self.barras, dd, "IPC 11m distribucion",
-                         dict(titulo="Inflación a 11 meses: distribución de respuestas", unidad="(% de respuestas)",
-                              decimales=1, nota=NOTA_DIST)))
+                     f"({num(a['> 3,0%'])}% en {self.mes_ant}"
+                     + (f"; {num(hace12['> 3,0%'].iloc[0])}% hace un año" if len(hace12) else "") + "); el "
+                     f"{num(u['≥ 3,2%'])}% espera 3,2% o más y el {num(u['< 3,0%'])}% menos de 3%.")
+            prom = h[h["mes"] >= self.p - 59]["> 3,0%"].mean()
+            v.append(f"Promedio de los últimos cinco años: {num(prom)}% sobre 3%. Máximo de la serie: "
+                     f"{num(h['> 3,0%'].max())}% ({MESES[h.loc[h['> 3,0%'].idxmax(), 'mes'].month - 1]} de "
+                     f"{h.loc[h['> 3,0%'].idxmax(), 'mes'].year}).")
+        lam, y, alto = self.uno("Inflación a dos años: % de encuestados sobre y bajo la meta", v)
+        if df is not None:
+            self.lineas(lam, df, X_UNO, ANCHO_UNO, "Umbrales IPC 23m", y, alto,
+                        titulo=f"Encuestados según inflación esperada a 23 meses, desde {DESDE_HISTORIA[:4]}",
+                        unidad="(% de respuestas)", decimales=0, meses_entre_etiquetas=12, posicion_unidad="arriba",
+                        nota="% de respuestas individuales de cada encuesta (microdatos BASE EEE).")
+
+    def tpm_esperada_vs_efectiva(self):
+        """TPM efectiva (fin de mes) vs lo que esperaba la encuesta: la del mes anterior para la siguiente
+        reunión y la de 11 meses antes; más la trayectoria que espera la encuesta actual."""
+        if self.micro is None:
+            return None
+        ini = pd.Period(DESDE_TPM, "M")
+        fin = self.p + 23
+        meses = pd.period_range(ini, fin, freq="M")
+        efectiva = pd.Series(dtype=float)
+        if self.tpm_ef is not None and len(self.tpm_ef):
+            efectiva = self.tpm_ef.groupby(self.tpm_ef.index.to_period("M")).last()
+        sig = self.micro.serie("tpm_t", desde=ini - 1)
+        a11 = self.micro.serie("tpm_t12", desde=ini - 11)
+        df = pd.DataFrame(index=meses)
+        df["TPM efectiva"] = efectiva.reindex(meses)
+        df.loc[df.index > self.p + 1, "TPM efectiva"] = np.nan
+        df["Esperada el mes anterior (próx. reunión)"] = sig.reindex(meses - 1).to_numpy()
+        df["Esperada 11 meses antes"] = a11.reindex(meses - 11).to_numpy()
+        # trayectoria de la encuesta actual: horizontes en meses desde la encuesta
+        r = self.micro.resumen(self.p).set_index("graf")["mediana"]
+        nodos = {1: r.get("tpm_t"), 5: r.get("tpm_t6"), 11: r.get("tpm_t12"), 17: r.get("tpm_t18"),
+                 23: r.get("tpm_t24")}
+        nodos = {k: v for k, v in nodos.items() if v is not None and not np.isnan(v)}
+        ult = efectiva[efectiva.index <= self.p]
+        if len(ult):
+            nodos = {0: float(ult.iloc[-1]), **nodos}
+        tray = pd.Series(nodos, dtype=float).reindex(range(0, 24)).interpolate(limit_area="inside")
+        df[f"Trayectoria EEE {self.mes[:3]}.{str(self.p.year)[2:]}"] = np.nan
+        col_t = df.columns[-1]
+        for h, v in tray.dropna().items():
+            df.loc[self.p + int(h), col_t] = v
+        df.index = df.index.to_timestamp()
+        return df.dropna(how="all")
 
     def tpm(self):
-        df = _marco({"Próxima reunión": self.evo_serie(3, "En la siguiente", 24),
-                           "En 11 meses": self.evo_serie(3, "Dentro de 11", 24),
-                           "En 23 meses": self.evo_serie(3, "Dentro de 23", 24)}).dropna(how="all")
-        dd, _ = self.dist_df(3, "Dentro de 23")
-        tray = []
-        for _, r in self.comp[self.comp["num"] == 3].iterrows():
-            if r["variable"].startswith("Diciembre"):
-                continue
-            etq = (r["variable"].replace("En la siguiente reunión", "Próx. reunión")
-                   .replace("En la subsiguiente reunión", "Subsig.").replace("Dentro de ", "").replace("En ", ""))
-            tray.append({"": etq, self.col_ant: r.get("mediana_ant"), self.col_act: r["mediana"]})
-        dt_ = pd.DataFrame(tray).set_index("")
+        """TPM efectiva vs lo que esperaba la encuesta (a todo el ancho)."""
+        df = self.tpm_esperada_vs_efectiva()
         sig = fila(self.cur, 3, "siguiente reunión")
         v = [self.frase(3, "siguiente reunión", "La TPM esperada para la próxima reunión", 2) + "; " +
              self.frase(3, "Dentro de 11", "en 11 meses", 2) + "; " + self.frase(3, "Dentro de 23", "en 23 meses", 2) + "."]
         if sig is not None and self.dist.get(sig["graf"]):
             partes = [f"{num(d['pct'])}% en {num(d['valor'], 2)}%" for d in self.dist[sig["graf"]]]
-            v.append("Respuestas para la próxima reunión: " + ", ".join(partes) + ".")
-        self.lamina_dos("Política monetaria: trayectoria esperada de la TPM", v,
-                        (self.lineas, df, "TPM medianas", dict(titulo="TPM esperada (mediana)", unidad="(%)",
-                                                               decimales=2, meses_entre_etiquetas=3, leyenda="abajo")),
-                        (self.barras, dd, "TPM 23m distribucion",
-                         dict(titulo="TPM en 23 meses: distribución de respuestas", unidad="(% de respuestas)",
-                              decimales=1, nota=NOTA_DIST)))
-        self.datos[f"{self.n:02d} TPM trayectoria"] = dt_
+            v[0] += " Respuestas para la próxima reunión: " + ", ".join(partes) + "."
+        if df is not None:
+            ef = df["TPM efectiva"].dropna()
+            ef = ef[ef.index <= self.p.to_timestamp()]
+            esp = df["Esperada el mes anterior (próx. reunión)"].reindex(ef.index).dropna()
+            e11 = (ef - df["Esperada 11 meses antes"].reindex(ef.index)).dropna()
+            if len(esp):
+                acierto = 100 * ((ef.reindex(esp.index) - esp).abs() < 1e-9).mean()
+                v.append(f"Desde {DESDE_TPM[:4]}, la encuesta de cada mes acertó la TPM de fin del mes siguiente en el "
+                         f"{num(acierto, 0)}% de los casos; la expectativa a 11 meses se equivocó en "
+                         f"{num(e11.abs().mean(), 2)} pp en promedio (sesgo: {num(e11.mean(), 2)} pp; positivo = la "
+                         f"TPM terminó más alta que lo esperado).")
+        lam, y, alto = self.uno("Política monetaria: TPM efectiva vs esperada por la encuesta", v)
+        if df is not None:
+            self.lineas(lam, df, X_UNO, ANCHO_UNO, "TPM efectiva vs esperada", y, alto,
+                        titulo=f"TPM efectiva y esperada por la EEE, desde {DESDE_TPM[:4]}", unidad="(%)", decimales=2,
+                        meses_entre_etiquetas=6, proyecciones=[df.columns[-1]], posicion_unidad="arriba",
+                        etiqueta_ultimo=["TPM efectiva", df.columns[-1]],
+                        nota="Efectiva: TPM a fin de mes (BDE). Esperada el mes anterior: mediana para la próxima reunión "
+                             "en la encuesta del mes previo. Esperada 11 meses antes: mediana a 11 meses. Trayectoria: "
+                             "medianas de la encuesta actual (próx. reunión, 5, 11, 17 y 23 meses).")
+        tray = []
+        for _, r in self.comp[self.comp["num"] == 3].iterrows():
+            tray.append({"": r["variable"], self.col_ant: r.get("mediana_ant"), self.col_act: r["mediana"]})
+        self.datos[f"{self.n:02d} TPM trayectoria"] = pd.DataFrame(tray).set_index("")
 
     def tipo_cambio(self):
         df = _marco({"En 2 meses": self.evo_serie(4, "Dentro de 2"),
-                           "En 11 meses": self.evo_serie(4, "Dentro de 11")}).dropna(how="all")
+                     "En 11 meses": self.evo_serie(4, "Dentro de 11")}).dropna(how="all")
         dd, _ = self.dist_df(4, "2 meses")
         v = [self.frase(4, "2 meses", "El tipo de cambio esperado en 2 meses", 0) + "; " +
              self.frase(4, "Dentro de 11", "en 11 meses", 0) + "; " + self.frase(4, "Dentro de 23", "en 23 meses", 0) + "."]
@@ -421,8 +509,8 @@ class Presentacion:
 
     def actividad(self):
         p = self.p
-        s0 = self.evo_serie(7, f"Diciembre {p.year}", meses=24)
-        s1 = self.evo_serie(7, f"Diciembre {p.year + 1}", meses=24)
+        s0 = self.evo_serie(7, f"Diciembre {p.year}", meses=36)
+        s1 = self.evo_serie(7, f"Diciembre {p.year + 1}", meses=36)
         df = _marco({f"PIB {p.year}": s0, f"PIB {p.year + 1}": s1}).dropna(how="all")
         df = df[df.index >= pd.Timestamp(p.year - 1, 1, 1)]
         dd, _ = self.dist_df(7, f"Diciembre {p.year}$")
@@ -440,6 +528,7 @@ class Presentacion:
                               decimales=1, nota=NOTA_DIST)))
 
     def demanda(self):
+        """PIB, consumo e inversión del año en curso y del siguiente (barras) y evolución de las medianas."""
         p = self.p
         filas = []
         for n_sec, nombre in ((7, "PIB"), (9, "Consumo"), (10, "Inversión")):
@@ -448,20 +537,86 @@ class Presentacion:
                 if r is not None:
                     filas.append({"": f"{nombre} {anio}", self.col_ant: r.get("mediana_ant"), self.col_act: r["mediana"]})
         df = pd.DataFrame(filas).set_index("")
-        s_inv = self.evo_serie(10, f"Diciembre {p.year}", meses=24)
-        s_con = self.evo_serie(9, f"Diciembre {p.year}", meses=24)
-        dl = _marco({f"Consumo {p.year}": s_con, f"Inversión {p.year}": s_inv}).dropna(how="all")
-        dl = dl[dl.index >= pd.Timestamp(p.year - 1, 1, 1)]
+        series = {}
+        for n_sec, nombre in ((9, "Consumo"), (10, "Inversión")):
+            for anio in (p.year, p.year + 1):
+                s = self.micro.serie_anio(n_sec, anio) if self.micro is not None else None
+                if s is not None and len(s):
+                    s = s[(s.index <= p) & (s.index >= pd.Period(f"{p.year - 1}-01", "M"))]
+                    s.index = s.index.to_timestamp()
+                    series[f"{nombre} {anio}"] = s
+        dl = _marco(series).dropna(how="all")
         v = [self.frase(9, f"Diciembre {p.year}$", f"El consumo privado esperado para {p.year}", 1) + "; " +
              self.frase(9, f"Diciembre {p.year + 1}", f"para {p.year + 1}", 1) + ".",
              self.frase(10, f"Diciembre {p.year}$", f"La inversión (FBCF) esperada para {p.year}", 1) + "; " +
              self.frase(10, f"Diciembre {p.year + 1}", f"para {p.year + 1}", 1) + "."]
-        self.lamina_dos("Demanda interna: consumo e inversión", v,
+        if self.micro is not None:
+            nombres = {"FBK_fijo": "inversión", "CH_IPSFL_fijo": "consumo"}
+            for per in pd.period_range(max(p - 11, pd.Period(f"{p.year}-02", "M")), p, freq="M"):
+                for a, _ in self.micro.cambios_de_columna(per, (("FBK_fijo", "FBK_fijo1"),
+                                                                 ("CH_IPSFL_fijo", "CH_IPSFL_fijo1"))):
+                    m0, m1 = MESES[(per - 1).month - 1], MESES[per.month - 1]
+                    v.append(f"Ojo: en {m1}, cada encuestado reporta para la {nombres[a]} {p.year} cifras cercanas a "
+                             f"las que en {m0} daba para {p.year + 1}, y viceversa. Parece un intercambio de columnas "
+                             f"en la base del BCCh, no un cambio de expectativas: el salto entre {m0} y {m1} hay "
+                             f"que leerlo con cuidado.")
+        self.lamina_dos(f"Demanda interna: consumo e inversión {p.year} y {p.year + 1}", v,
                         (self.barras, df, "PIB consumo inversion",
-                         dict(titulo="PIB, consumo e inversión (mediana)", unidad="(Var. anual, %)", decimales=1)),
+                         dict(titulo=f"PIB, consumo e inversión {p.year} y {p.year + 1} (mediana)",
+                              unidad="(Var. anual, %)", decimales=1)),
                         (self.lineas, dl, "Consumo inversion",
-                         dict(titulo=f"Consumo e inversión {p.year}: evolución de la mediana",
-                              unidad="(Var. anual, %)", decimales=1, meses_entre_etiquetas=3)))
+                         dict(titulo=f"Consumo e inversión: evolución de la mediana",
+                              unidad="(Var. anual, %)", decimales=1, meses_entre_etiquetas=3, leyenda="abajo",
+                              posicion_unidad="arriba", proyecciones=[c for c in dl.columns if str(p.year + 1) in c])))
+
+    def parametros(self):
+        """Parámetros estructurales (promedio de largo plazo; se preguntan cada tres meses): última medición
+        vs la anterior y su evolución."""
+        if self.micro is None:
+            return
+        cols = [("inf_est", "Inflación"), ("tpm_est", "TPM neutral"), ("pib_est", "PIB tendencial"),
+                ("vtc_est", "Var. tipo de cambio")]
+        ult = self.micro.ultimo_con("tpm_est", self.p)
+        if ult is None:
+            return
+        ant = self.micro.ultimo_con("tpm_est", ult - 1)
+        r_u = self.micro.resumen(ult).set_index("graf")
+        r_a = self.micro.resumen(ant).set_index("graf") if ant is not None else None
+        c_u, c_a = mes_cap(ult), (mes_cap(ant) if ant is not None else "")
+        barras, v = [], []
+        for col, nombre in cols:
+            if col not in r_u.index:
+                continue
+            m_u = r_u.loc[col]
+            m_a = r_a.loc[col] if r_a is not None and col in r_a.index else None
+            barras.append({"": nombre, c_a: m_a["mediana"] if m_a is not None else np.nan, c_u: m_u["mediana"]})
+            dec = 2 if col == "tpm_est" else 1
+            txt = (f"{num(m_u['mediana'], dec)}% (deciles {num(m_u['d1'], dec)}%–{num(m_u['d9'], dec)}%, "
+                   f"{int(m_u['n'])} respuestas)")
+            if m_a is not None:
+                d = m_u["mediana"] - m_a["mediana"]
+                txt += (", sin cambio" if abs(d) < 1e-9 else f", {'sube' if d > 0 else 'baja'} desde "
+                        f"{num(m_a['mediana'], dec)}%")
+            v.append((nombre, txt + "."))
+        dfb = pd.DataFrame(barras).set_index("")
+        series = {}
+        for col, nombre in cols[:3]:
+            s = self.micro.serie(col)
+            s = s[s.index <= self.p]
+            s.index = s.index.to_timestamp()
+            series[nombre] = s
+        dl = _marco(series).dropna(how="all")
+        titulo = (f"Parámetros estructurales: {self.mes if ult == self.p else MESES[ult.month - 1]} vs "
+                  f"{MESES[ant.month - 1] if ant is not None else '—'}")
+        lam = self.lamina(titulo)
+        self.vinetas(lam, v, Cm(1.3), Cm(2.4), Cm(31), Cm(3.2), tam=12)
+        y, alto = Cm(7.6), Cm(7.7)
+        self.barras(lam, dfb, DOS[0], ANCHO_DOS, "Parametros estructurales", y, alto,
+                    titulo="Promedio esperado entre 3 y 7 años más (mediana)", unidad="(%)", decimales=2,
+                    nota="Se preguntan cada tres meses (febrero, mayo, agosto y noviembre).")
+        self.lineas(lam, dl, DOS[1], ANCHO_DOS, "Parametros evolucion", y, alto,
+                    titulo="Evolución de la mediana", unidad="(%)", decimales=2, meses_entre_etiquetas=12,
+                    leyenda="abajo", nota="Inflación y PIB en variación anual.")
 
     def anexo(self):
         filas, actual = [], None
@@ -492,11 +647,13 @@ class Presentacion:
         self.lamina_vision()
         self.principales()
         self.inflacion()
+        self.distribuciones_ipc()
         self.umbrales()
         self.tpm()
         self.tipo_cambio()
         self.actividad()
         self.demanda()
+        self.parametros()
         self.anexo()
         nombre = f"Presentación_{TITULO}_{self.mes}_{self.p.year}"
         pptx, datos = OUT / f"{nombre}.pptx", OUT / f"{nombre}_datos.xlsx"

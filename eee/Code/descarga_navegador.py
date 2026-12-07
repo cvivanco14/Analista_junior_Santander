@@ -1,18 +1,17 @@
 # -*- coding: utf-8 -*-
 r"""
-Descarga de la EEE a través del navegador (para cuando el cortafuego bloquea a Python)
-=====================================================================================
-El sitio del Banco Central está detrás de Incapsula: solo entrega las planillas a un navegador real.
+Descarga de la BASE EEE (microdatos) a través del navegador, para cuando el cortafuego bloquea a Python
+======================================================================================================
+El sitio del Banco Central está detrás de Incapsula: solo entrega archivos a un navegador real.
 Si Python no tiene internet (cortafuego) o no está Playwright, este módulo:
 
-1. Abre cada planilla que falta en el navegador predeterminado (Edge/Chrome), que sí sale a internet.
-2. Espera a que llegue a la carpeta Descargas y la mueve a Inputs/raw con el nombre que usa la minuta
-   ("Datos mensuales noviembre 2026.xlsx", "Evolucion historica noviembre 2026.xlsx").
+1. Abre la "BASE EEE <MMAAAA>.xlsx" en el navegador predeterminado (Edge/Chrome), que sí sale a internet.
+2. Espera a que llegue a la carpeta Descargas y la mueve a Inputs/raw.
 
-También recoge las planillas que ya estén en Descargas (por ejemplo, bajadas a mano desde
-https://www.bcentral.cl/encuestas-economicas/resultados-anteriores-eee).
+También recoge la BASE EEE que ya esté en Descargas (por ejemplo, bajada a mano desde
+https://www.bcentral.cl/areas/encuestas-economicas, "Descarga de microdatos").
 
-Uso: run_descarga_eee.py (F5) o  python descarga_navegador.py [--mes 2026-11] [--sin-historia]
+Uso: run_descarga_eee.py (F5) o  python descarga_navegador.py [--mes 2026-11]
 """
 import argparse
 import datetime as dt
@@ -28,10 +27,9 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import datos_eee as D  # noqa: E402
+import microdatos_eee as M  # noqa: E402
 
-URL_DOC = "https://www.bcentral.cl/documents/d/banco-central/"
-ESPERA_SEG = 90          # tiempo máximo de espera por cada planilla
-PATRON = re.compile(r"(datos|evolucion)[ _+-](mensuales|historica)[ _+-](" + "|".join(D.MESES) + r")[ _+-](\d{4})")
+ESPERA_SEG = 120         # tiempo máximo de espera por la descarga
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -56,32 +54,28 @@ def carpeta_descargas():
 
 
 def reconocer(nombre):
-    """('datos'|'evolucion', Period) a partir del nombre de un archivo descargado, o None."""
-    n = D._sin_tildes(nombre).lower()
-    if not re.search(r"\.xlsx?$", n):
+    """Period de una BASE EEE descargada ('BASE EEE 112026.xlsx', 'BASE+EEE+112026 (1).xlsx'), o None."""
+    n = D._sin_tildes(nombre)
+    if not re.search(r"\.xlsx?$", n, re.I):
         return None
-    m = PATRON.search(n)
-    if not m:
-        return None
-    per = pd.Period(year=int(m.group(4)), month=D.MESES.index(m.group(3)) + 1, freq="M")
-    return ("datos" if m.group(1) == "datos" else "evolucion"), per
+    return M.periodo_de(n.replace("+", " "))
 
 
 def _es_excel(ruta):
     try:
         with open(ruta, "rb") as f:
-            return f.read(2) == b"PK" and ruta.stat().st_size > 10_000
+            return f.read(2) == b"PK" and ruta.stat().st_size > 100_000
     except OSError:
         return False
 
 
-def destino(tipo, per):
-    return D.archivo_datos(per) if tipo == "datos" else D.archivo_evolucion(per)
+def destino(per):
+    return D.RAW / M.nombre_base(per)
 
 
 def barrer_descargas(desde=None):
-    """Mueve a Inputs/raw las planillas EEE que estén en Descargas (las más nuevas si hay repetidas).
-    desde: solo archivos modificados después de ese instante (timestamp). Devuelve [(tipo, periodo)]."""
+    """Mueve a Inputs/raw las BASE EEE que estén en Descargas (la más nueva si hay repetidas).
+    desde: solo archivos modificados después de ese instante (timestamp). Devuelve [periodo]."""
     D.RAW.mkdir(parents=True, exist_ok=True)
     carpeta = carpeta_descargas()
     if not carpeta.is_dir():
@@ -91,7 +85,7 @@ def barrer_descargas(desde=None):
         c = reconocer(f.name) if f.is_file() else None
         if not c or (desde and f.stat().st_mtime < desde) or not _es_excel(f):
             continue
-        dst = destino(*c)
+        dst = destino(c)
         try:
             shutil.move(str(f), str(dst))       # la más nueva queda al final
             movidas.append(c)
@@ -104,35 +98,32 @@ def barrer_descargas(desde=None):
 # descarga con el navegador
 # ─────────────────────────────────────────────────────────────────────────────
 
-def urls(tipo, per):
-    mes = f"{D.MESES[per.month - 1]}-{per.year}"
-    base = "datos-mensuales" if tipo == "datos" else "evolucion-historica"
-    return [f"{URL_DOC}{base}-{mes}-xlsx", f"{URL_DOC}{base}-{mes}"]   # mayo 2026 se publicó sin "-xlsx"
+def url(per):
+    return f"{M.URL_DOCS}BASE+EEE+{per.month:02d}{per.year}.xlsx"
 
 
-def _abrir(url):
+def _abrir(u):
     if sys.platform == "win32":
-        os.startfile(url)   # navegador predeterminado
+        os.startfile(u)   # navegador predeterminado
     else:
-        webbrowser.open(url)
+        webbrowser.open(u)
 
 
-def bajar(tipo, per, espera=ESPERA_SEG):
-    """Abre la planilla en el navegador y espera que llegue a Descargas. True si quedó en Inputs/raw."""
-    dst = destino(tipo, per)
+def bajar(per, espera=ESPERA_SEG):
+    """Abre la BASE EEE del mes en el navegador y espera que llegue a Descargas. True si quedó en Inputs/raw."""
+    dst = destino(per)
     if dst.exists():
         return True
-    for url in urls(tipo, per):
-        inicio = time.time() - 2
-        print(f"  abriendo en el navegador: {dst.name}")
-        _abrir(url)
-        while time.time() - inicio < espera:
-            time.sleep(2)
-            barrer_descargas(desde=inicio)
-            if dst.exists():
-                print(f"    ok -> Inputs/raw/{dst.name}")
-                return True
-        print("    no llegó (¿no publicada aún, o el navegador pidió confirmar la descarga?)")
+    inicio = time.time() - 2
+    print(f"  abriendo en el navegador: {dst.name}")
+    _abrir(url(per))
+    while time.time() - inicio < espera:
+        time.sleep(2)
+        barrer_descargas(desde=inicio)
+        if dst.exists():
+            print(f"    ok -> Inputs/raw/{dst.name}")
+            return True
+    print("    no llegó (¿no publicada aún, o el navegador pidió confirmar la descarga?)")
     return False
 
 
@@ -143,43 +134,31 @@ def periodo_probable(hoy=None):
     return per if hoy.day >= 12 else per - 1
 
 
-def descargar(periodo=None, meses_historia=12, evolucion=True):
-    """Baja con el navegador lo que falte: Datos mensuales del mes, del anterior y de los meses de historia
-    (para la serie de % sobre la meta) y la Evolución histórica del mes. Devuelve el periodo."""
+def descargar(periodo=None):
+    """Baja con el navegador la BASE EEE (la del mes pedido o la última publicada). Devuelve el periodo."""
     print(f">> Descarga con el navegador (carpeta de descargas: {carpeta_descargas()})")
     previas = barrer_descargas()
     if previas:
-        print(f"  {len(previas)} planilla(s) recogidas de Descargas")
-    if periodo is None:
-        periodo = periodo_probable()
-        if not bajar("datos", periodo, espera=60):
-            print(f"  La EEE de {D.nombre_mes(periodo)} no llegó; pruebo con el mes anterior.")
-            periodo -= 1
-            if not bajar("datos", periodo):
-                sys.exit("No pude bajar la EEE. Bájala a mano desde la página de resultados anteriores y vuelve a "
-                         "correr (se recoge sola de Descargas).")
-    pedidos = [("datos", periodo), ("datos", periodo - 1)]
-    if evolucion:
-        pedidos.append(("evolucion", periodo))
-    pedidos += [("datos", periodo - i) for i in range(2, meses_historia)]
-    faltan = [(t, p) for t, p in pedidos if not destino(t, p).exists()]
-    print(f"  EEE {D.nombre_mes(periodo)}: {len(pedidos) - len(faltan)} de {len(pedidos)} planillas ya están; "
-          f"faltan {len(faltan)}")
-    malos = [destino(t, p).name for t, p in faltan if not bajar(t, p)]
-    if malos:
-        print("  ⚠️ No llegaron: " + ", ".join(malos) + ".\n     Se pueden bajar a mano desde "
-              "https://www.bcentral.cl/encuestas-economicas/resultados-anteriores-eee (quedan en Descargas y "
-              "la minuta las recoge sola).")
-    return periodo
+        print(f"  {len(previas)} BASE EEE recogida(s) de Descargas")
+    if periodo is not None:
+        if bajar(periodo):
+            return periodo
+    else:
+        per = periodo_probable()
+        if bajar(per, espera=60):
+            return per
+        print(f"  La BASE EEE de {D.nombre_mes(per)} no llegó; pruebo con el mes anterior.")
+        if bajar(per - 1):
+            return per - 1
+    sys.exit("No pude bajar la BASE EEE. Bájala a mano desde https://www.bcentral.cl/areas/encuestas-economicas "
+             "(Descarga de microdatos) y vuelve a correr: se recoge sola de Descargas.")
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Descarga la EEE abriendo las planillas en el navegador.")
+    ap = argparse.ArgumentParser(description="Descarga la BASE EEE abriéndola en el navegador.")
     ap.add_argument("--mes", help="encuesta AAAA-MM (por defecto, la última publicada)")
-    ap.add_argument("--sin-historia", action="store_true", help="solo el mes y el anterior (sin la serie de 12 meses)")
     a = ap.parse_args(argv)
-    per = pd.Period(a.mes, "M") if a.mes else None
-    return descargar(per, meses_historia=2 if a.sin_historia else 12)
+    return descargar(pd.Period(a.mes, "M") if a.mes else None)
 
 
 if __name__ == "__main__":

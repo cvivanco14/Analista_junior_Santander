@@ -26,10 +26,12 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import datos_eee as D  # noqa: E402
+import microdatos_eee as M  # noqa: E402
 import vision_eee as V  # noqa: E402
 
 OUTPUTS = D.BASE / "Outputs"
-MESES_HISTORIA = 12      # meses de la serie de umbrales y de la evolución de medianas
+MESES_HISTORIA = 24      # meses de la evolución de medianas en la pestaña "Vs. mes anterior"
+DESDE_UMBRALES = "2010-01"   # inicio de la serie de % de encuestados sobre/bajo la meta (inflación a 23 meses)
 UMBRALES_IPC = [(">", 3.0, "> 3,0%"), (">=", 3.2, "≥ 3,2%"), ("<", 3.0, "< 3,0%")]
 
 
@@ -82,9 +84,10 @@ def esc(t):
 # DATOS
 # ─────────────────────────────────────────────────────────────────────────────
 
-def cargar(periodo):
-    cur = D.leer_resumen(D.archivo_datos(periodo))
-    prev = D.leer_resumen(D.archivo_datos(periodo - 1)) if D.archivo_datos(periodo - 1).exists() else None
+def cargar(periodo, micro):
+    """Todo desde los microdatos (BASE EEE): resumen del mes y del anterior, comparación, distribuciones
+    exactas y evolución de las medianas desde 2001."""
+    cur, prev = micro.resumen(periodo), micro.resumen(periodo - 1)
     comp = cur.copy()
     if prev is not None:
         p = prev.set_index(["num", "variable"])
@@ -92,15 +95,9 @@ def cargar(periodo):
             comp[c + "_ant"] = [p[c].get((a, b), np.nan) for a, b in zip(cur["num"], cur["variable"])]
         comp["d_mediana"] = comp["mediana"] - comp["mediana_ant"]
         comp["d_rango"] = (comp["d9"] - comp["d1"]) - (comp["d9_ant"] - comp["d1_ant"])
-    print(">> Distribuciones de respuestas (OCR de los gráficos del BCCh)")
-    dist = D.distribuciones(periodo)
-    dist_ant = D.distribuciones(periodo - 1) if prev is not None else {}
-    if D.archivo_evolucion(periodo).exists():
-        evo = D.leer_evolucion(D.archivo_evolucion(periodo))
-    else:   # sin la planilla de Evolución histórica: medianas de las planillas mensuales que haya en Inputs/raw
-        evo = D.evolucion_desde_planillas(periodo)
-        print(f"  (sin 'Evolución histórica {D.nombre_mes(periodo)}': evolución armada con "
-              f"{0 if evo is None else evo.shape[1]} planillas mensuales de Inputs/raw)")
+    dist = micro.distribuciones(periodo)
+    dist_ant = micro.distribuciones(periodo - 1) if prev is not None else {}
+    evo = micro.evolucion()
     return cur, prev, comp, dist, dist_ant, evo
 
 
@@ -111,24 +108,9 @@ def fila(res, num_sec, patron):
     return f.iloc[0] if len(f) else None
 
 
-def historia_umbrales(periodo, n_meses):
-    """% de encuestados con inflación a 23 meses sobre/bajo los umbrales, últimos n meses."""
-    filas = []
-    for i in range(n_meses - 1, -1, -1):
-        per = periodo - i
-        if not D.archivo_datos(per).exists():
-            continue
-        res = D.leer_resumen(D.archivo_datos(per))
-        g = D.graf_de(res, 1, r"23 meses")
-        dist = D.distribuciones(per, solo=[g]).get(g) if g else None
-        if not dist:
-            continue
-        f = {"mes": per}
-        for op, t, nombre in UMBRALES_IPC:
-            f[nombre] = D.prob_umbral(dist, op, t)
-        f["mediana"] = float(res.loc[res["graf"] == g, "mediana"].iloc[0])
-        filas.append(f)
-    return pd.DataFrame(filas)
+def historia_umbrales(micro, periodo, desde=DESDE_UMBRALES):
+    """% de encuestados con inflación a 23 meses sobre/bajo los umbrales, cada mes desde `desde`."""
+    return micro.umbrales("inf_t24", UMBRALES_IPC, desde=desde, hasta=periodo)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -139,13 +121,14 @@ def contiene_mediana(d, med):
     v, op = d["valor"], d["op"]
     if v is None:
         return False
-    return (op == "=" and abs(v - med) < 1e-9) or (op == "<=" and med <= v + 1e-9) or \
+    return (op == "=" and abs(v - med) <= d.get("ancho", 0) / 2 + 1e-9) or (op == "<=" and med <= v + 1e-9) or \
            (op == ">=" and med >= v - 1e-9)
 
 
 def dist_chart(dist, med=None, alto=70):
     if not dist:
         return '<div class="nodata">Distribución no disponible</div>'
+    dist = M.agrupar([dist], dist[0].get("col", ""))[0]
     mx = max(d["pct"] for d in dist) or 1
     cols = []
     for d in dist:
@@ -165,11 +148,13 @@ def cmp_chart(dist_ant, dist, alto=90):
     """Barras agrupadas: mes anterior (gris) vs mes actual (dorado), por tramo."""
     if not dist:
         return '<div class="nodata">Distribución no disponible</div>'
+    dist_ant, dist = M.agrupar([dist_ant, dist], dist[0].get("col", ""))
     tramos = {}
     for d in (dist_ant or []):
         tramos.setdefault(d["etiqueta"], {"k": _clave_tramo(d)})["ant"] = d["pct"]
     for d in dist:
         tramos.setdefault(d["etiqueta"], {"k": _clave_tramo(d)})["act"] = d["pct"]
+    tramos = {e: t for e, t in tramos.items() if t.get("ant", 0) or t.get("act", 0)}
     orden = sorted(tramos.items(), key=lambda x: x[1]["k"])
     mx = max(max(t.get("ant", 0), t.get("act", 0)) for _, t in orden) or 1
     cols = []
@@ -281,8 +266,9 @@ def svg_lineas(series, titulo_y="", alto=170, ancho=560, meta=None, dec=1, sufij
                  f'<text x="{L - 4}" y="{Y(t) + 3:.1f}" class="ax" text-anchor="end">{num(t, dec)}</text>')
     if meta is not None:
         g.append(f'<line x1="{L}" x2="{ancho - R}" y1="{Y(meta):.1f}" y2="{Y(meta):.1f}" class="meta"/>')
+    cada = max(1, int(np.ceil(len(x_all) / 8)))
     for i, p in enumerate(x_all):
-        if i in (0, len(x_all) - 1) or len(x_all) <= 7 or i % 3 == 0:
+        if (i == len(x_all) - 1 or (i % cada == 0 and len(x_all) - 1 - i >= cada * 0.6)):
             g.append(f'<text x="{X(p):.1f}" y="{alto - 6}" class="ax" text-anchor="middle">'
                      f'{D.MESES[p.month - 1][:3]}-{str(p.year)[2:]}</text>')
     etiquetas = []
@@ -554,10 +540,10 @@ def panel_comparacion(cur, prev, comp, dist, dist_ant, evo, hist, periodo):
     if hist is not None and len(hist):
         s = hist.set_index("mes")
         graf_umbral = (f'<div class="card"><div class="card-label">% de encuestados con inflación a 23 meses · '
-                     f'últimos {len(s)} meses</div>'
+                     f'desde {mes_txt(s.index[0], False)}</div>'
                      + svg_lineas([("> 3,0%", "#B8001F", s["> 3,0%"]), ("≥ 3,2%", "#8B6914", s["≥ 3,2%"]),
                                    ("< 3,0%", "#1B3A6B", s["< 3,0%"])], "umbrales", dec=0)
-                     + '<div class="note">Calculado desde la distribución de respuestas publicada por el BCCh.</div></div>')
+                     + '<div class="note">Calculado con las respuestas individuales (microdatos BASE EEE).</div></div>')
     if evo is not None:
         ult = [c for c in evo.columns if c <= periodo][-MESES_HISTORIA:]
 
@@ -644,8 +630,7 @@ def documento(periodo, cur, prev, comp, dist, dist_ant, evo, hist, vision=None):
     <div class="h-meta">
       <div class="h-meta-item"><span class="h-meta-val">{esc(mes_txt(periodo))}</span>
         <span class="h-meta-label">Hasta {n_max} respuestas</span></div>
-      <div class="h-dates">Enviada: <b>{esc(meta.get("enviada", "—"))}</b><br>
-        Plazo de recepción: <b>{esc(meta.get("recepcion", "—"))}</b><br>
+      <div class="h-dates">Fuente: <b>{esc(meta.get("fuente", "microdatos BASE EEE"))}</b><br>
         Comparación: <b>{esc(mes_txt(periodo - 1))}</b></div>
     </div>
   </div>
@@ -661,7 +646,7 @@ def documento(periodo, cur, prev, comp, dist, dist_ant, evo, hist, vision=None):
 {panel_comparacion(cur, prev, comp, dist, dist_ant, evo, hist, periodo)}
 </main>
 <footer>
-  <span>Fuente: <a href="https://www.bcentral.cl/encuestas-economicas/resultados-anteriores-eee" target="_blank" rel="noopener">Banco Central de Chile · EEE {esc(mes_txt(periodo))}</a>. Distribuciones leídas de los gráficos publicados.</span>
+  <span>Fuente: <a href="https://www.bcentral.cl/areas/encuestas-economicas" target="_blank" rel="noopener">Banco Central de Chile · EEE {esc(mes_txt(periodo))}</a>, microdatos (respuestas individuales).</span>
   <span>Medianas de la encuesta · No constituye asesoría de inversión</span>
 </footer>
 <script>
@@ -702,37 +687,50 @@ def excel(periodo, comp, dist, dist_ant, hist, cur, prev):
     return destino
 
 
+def obtener_microdatos(periodo=None, descargar=True):
+    """BASE EEE más nueva: la baja con Playwright; si Python no tiene internet (cortafuego), la pide al
+    navegador y la recoge de Descargas; si nada resulta, usa la que ya esté en Inputs/raw."""
+    import descarga_navegador as N
+    recogidas = N.barrer_descargas()          # BASE EEE bajada a mano que esté en Descargas
+    if recogidas:
+        print(f">> {len(recogidas)} archivo(s) EEE recogidos de Descargas -> Inputs/raw")
+    locales = M.bases_locales()
+    if descargar and not (periodo is not None and periodo in locales):
+        print(">> Descargando la BASE EEE (microdatos) del BCCh")
+        try:
+            M.descargar(periodo)
+        except Exception as e:  # noqa: BLE001 - cortafuego o sin Playwright: se usa el navegador
+            print(f"  Python no pudo descargar ({str(e).splitlines()[0][:120]}).\n"
+                  "  Uso el navegador (cortafuego): se abre la BASE EEE y se recoge de Descargas.")
+            try:
+                N.descargar(periodo)
+            except SystemExit as e2:
+                print(f"⚠️ {e2}\n   Sigo con la BASE EEE que ya está en Inputs/raw.")
+    locales = M.bases_locales()
+    if not locales:
+        sys.exit("No hay ninguna 'BASE EEE <MMAAAA>.xlsx' en Inputs/raw. Bájala desde "
+                 f"{M.URL_ENCUESTAS} (Descarga de microdatos) y déjala en Inputs/raw o en Descargas.")
+    # la BASE más nueva trae todos los meses anteriores
+    return M.Microdatos(list(locales.values())[-1])
+
+
 def main():
     ap = argparse.ArgumentParser(description="Minuta EEE con comparación vs el mes anterior.")
     ap.add_argument("--mes", help="encuesta AAAA-MM (por defecto, la última publicada)")
-    ap.add_argument("--sin-descarga", action="store_true", help="usar solo las planillas de Inputs/raw")
+    ap.add_argument("--sin-descarga", action="store_true", help="usar solo la BASE EEE que ya está en Inputs/raw")
     ap.add_argument("--regenerar-vision", action="store_true",
                     help="reescribir Inputs/vision_<AAAA-MM>.txt con el borrador automático (pierde lo editado)")
     ap.add_argument("--sin-presentacion", action="store_true", help="solo el HTML (sin PPTX/PDF)")
     args = ap.parse_args()
     periodo = pd.Period(args.mes, "M") if args.mes else None
-    import descarga_navegador as N
-    recogidas = N.barrer_descargas()          # planillas bajadas a mano que estén en Descargas
-    if recogidas:
-        print(f">> {len(recogidas)} planilla(s) EEE recogidas de Descargas -> Inputs/raw")
-    if not args.sin_descarga:
-        print(">> Descargando planillas del BCCh")
-        try:
-            periodo = D.descargar(periodo, MESES_HISTORIA)
-        except Exception as e:  # noqa: BLE001 - cortafuego o sin Playwright: se usa el navegador
-            print(f"  Python no pudo descargar ({str(e).splitlines()[0][:120]}).\n"
-                  "  Uso el navegador (cortafuego): se abrirán las planillas que faltan y se recogen de Descargas.")
-            try:
-                periodo = N.descargar(periodo, MESES_HISTORIA)
-            except SystemExit as e2:
-                print(f"⚠️ {e2}\n   Sigo con las planillas que ya están en Inputs/raw.")
-    periodo = periodo or D.ultimo_periodo_local()
-    if periodo is None or not D.archivo_datos(periodo).exists():
-        sys.exit("No hay planilla de la EEE en Inputs/raw.")
-    print(f">> EEE {mes_txt(periodo)} vs {mes_txt(periodo - 1)}")
-    cur, prev, comp, dist, dist_ant, evo = cargar(periodo)
-    print(">> Serie de umbrales (inflación a 23 meses)")
-    hist = historia_umbrales(periodo, MESES_HISTORIA)
+    micro = obtener_microdatos(periodo, descargar=not args.sin_descarga)
+    periodo = periodo or micro.ultimo
+    if not micro.hay(periodo):
+        sys.exit(f"La {micro.path.name} no trae la encuesta de {mes_txt(periodo, False)} (llega hasta "
+                 f"{mes_txt(micro.ultimo, False)}).")
+    print(f">> EEE {mes_txt(periodo)} vs {mes_txt(periodo - 1)} (microdatos: {micro.path.name})")
+    cur, prev, comp, dist, dist_ant, evo = cargar(periodo, micro)
+    hist = historia_umbrales(micro, periodo)
     print(">> Visión")
     vision = V.vision(periodo, cur, prev, dist, dist_ant, evo, hist, regenerar=args.regenerar_vision)
     OUTPUTS.mkdir(parents=True, exist_ok=True)
@@ -743,7 +741,9 @@ def main():
     if not args.sin_presentacion:
         print(">> Presentación formato Santander (PPTX y PDF)")
         import presentacion_eee as P
-        P.Presentacion(periodo, cur, prev, comp, dist, dist_ant, evo, hist, vision).construir()
+        print(">> TPM efectiva (BDE)")
+        tpm = M.tpm_efectiva()
+        P.Presentacion(periodo, cur, prev, comp, dist, dist_ant, evo, hist, vision, micro=micro, tpm=tpm).construir()
 
 
 if __name__ == "__main__":
