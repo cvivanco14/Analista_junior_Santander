@@ -8,9 +8,10 @@ microdatos"), que trae las respuestas individuales (anónimas) de todas las encu
   editables con `formato_graficos.py`, autor Gerencia de Estudios):
   1. Portada y visión de Estudios.
   2. Principales resultados (incluye consumo e inversión del año en curso y del siguiente).
-  3. Inflación esperada a 11 y 23 meses desde 2010 (un gráfico a todo el ancho).
+  3. Inflación esperada a 11 y 23 meses desde 2010 (un gráfico a todo el ancho, eje desde 2%).
   4. Distribución de respuestas a 11 y 23 meses (mes anterior vs actual).
-  5. % de encuestados con inflación a 23 meses sobre 3%, en 3,2% o más y bajo 3%, cada mes desde 2010.
+  5. Inflación a 23 meses: % del total de respuestas en 3,2% o más, en 3,0% y en 2,8% o menos, cada mes
+     desde 2010 (tres gráficos).
   6. TPM efectiva vs esperada: la TPM de fin de mes (BDE) contra lo que esperaba la encuesta del mes anterior
      para la próxima reunión y la de 11 meses antes, más la trayectoria de la encuesta actual.
   7. Tipo de cambio, actividad, y consumo e inversión del año en curso y del siguiente.

@@ -377,7 +377,8 @@ class Presentacion:
         self.lineas(lam, df, X_UNO, ANCHO_UNO, "IPC medianas", y, alto,
                     titulo=f"Inflación esperada (mediana), desde {DESDE_HISTORIA[:4]}", unidad="(Var. 12 meses, %)",
                     proyecciones=["Meta (3%)"], etiqueta_ultimo=["A 11 meses", "A 23 meses"], decimales=1,
-                    meses_entre_etiquetas=12, nota="Mediana de cada encuesta mensual, calculada con los microdatos.")
+                    meses_entre_etiquetas=12, y_min=2,
+                    nota="Mediana de cada encuesta mensual, calculada con los microdatos.")
 
     def distribuciones_ipc(self):
         """Distribución de respuestas a 11 y 23 meses: mes anterior vs actual."""
@@ -400,31 +401,40 @@ class Presentacion:
                          dict(titulo="Inflación a 23 meses", unidad="(% de respuestas)", decimales=1, nota=NOTA_DIST)))
 
     def umbrales(self):
-        """% de encuestados con inflación a 23 meses sobre 3%, en 3,2% o más y bajo 3%, cada mes."""
-        h = self.hist.copy() if self.hist is not None else pd.DataFrame()
-        df = None
-        if len(h):
-            h = h[h["mes"] >= pd.Period(DESDE_HISTORIA, "M")]
-            df = h.set_index(h["mes"].map(lambda p: p.to_timestamp()))[["> 3,0%", "≥ 3,2%", "< 3,0%"]]
-            df.columns = ["Más de 3%", "3,2% o más", "Menos de 3%"]
+        """Inflación a 23 meses: % del total de respuestas de cada encuesta en 3,2% o más, en 3,0% y en 2,8% o
+        menos, cada mes desde 2010. Tres gráficos."""
+        if self.micro is None:
+            return
+        grupos = [(">=", 3.2, "3,2% o más"), ("=", 3.0, "Igual a 3,0%"), ("<=", 2.8, "2,8% o menos")]
+        meses = [m for m in self.micro.meses if pd.Period(DESDE_HISTORIA, "M") <= m <= self.p
+                 and len(self.micro.valores(m, "inf_t24"))]
+        h = pd.DataFrame({nombre: [self.micro.pct(m, "inf_t24", op, t) for m in meses] for op, t, nombre in grupos},
+                         index=pd.PeriodIndex(meses, freq="M").to_timestamp())
         v = []
         if len(h) >= 2:
             u, a = h.iloc[-1], h.iloc[-2]
-            hace12 = h[h["mes"] == self.p - 12]
-            v.append(f"El {num(u['> 3,0%'])}% de los encuestados espera una inflación sobre 3% a dos años "
-                     f"({num(a['> 3,0%'])}% en {self.mes_ant}"
-                     + (f"; {num(hace12['> 3,0%'].iloc[0])}% hace un año" if len(hace12) else "") + "); el "
-                     f"{num(u['≥ 3,2%'])}% espera 3,2% o más y el {num(u['< 3,0%'])}% menos de 3%.")
-            prom = h[h["mes"] >= self.p - 59]["> 3,0%"].mean()
-            v.append(f"Promedio de los últimos cinco años: {num(prom)}% sobre 3%. Máximo de la serie: "
-                     f"{num(h['> 3,0%'].max())}% ({MESES[h.loc[h['> 3,0%'].idxmax(), 'mes'].month - 1]} de "
-                     f"{h.loc[h['> 3,0%'].idxmax(), 'mes'].year}).")
-        lam, y, alto = self.uno("Inflación a dos años: % de encuestados sobre y bajo la meta", v)
-        if df is not None:
-            self.lineas(lam, df, X_UNO, ANCHO_UNO, "Umbrales IPC 23m", y, alto,
-                        titulo=f"Encuestados según inflación esperada a 23 meses, desde {DESDE_HISTORIA[:4]}",
-                        unidad="(% de respuestas)", decimales=0, meses_entre_etiquetas=12, posicion_unidad="arriba",
-                        nota="% de respuestas individuales de cada encuesta (microdatos BASE EEE).")
+            hace = h[h.index == (self.p - 12).to_timestamp()]
+            partes = []
+            for _, _, nombre in grupos:
+                txt = f"{nombre.lower()}: {num(u[nombre])}% ({num(a[nombre])}% en {self.mes_ant}"
+                txt += f"; {num(hace[nombre].iloc[0])}% hace un año)" if len(hace) else ")"
+                partes.append(txt)
+            v.append("Inflación esperada a 23 meses, % del total de respuestas: " + "; ".join(partes) + ".")
+            v.append(f"Desde {DESDE_HISTORIA[:4]}, el máximo de respuestas en 3,2% o más fue {num(h['3,2% o más'].max())}% "
+                     f"({MESES[h['3,2% o más'].idxmax().month - 1]} de {h['3,2% o más'].idxmax().year}) y el mínimo "
+                     f"de respuestas en 3,0% fue {num(h['Igual a 3,0%'].min())}% "
+                     f"({MESES[h['Igual a 3,0%'].idxmin().month - 1]} de {h['Igual a 3,0%'].idxmin().year}).")
+        lam, y, alto = self.uno("Inflación a dos años: distribución de respuestas en el tiempo", v)
+        ancho, sep = Cm(9.9), Cm(0.75)
+        for k, (_, _, nombre) in enumerate(grupos):
+            x = X_UNO + k * (ancho + sep)
+            fg.agregar_grafico(lam, h[[nombre]], x, y, ancho, alto, titulo=f"{nombre} (% del total)", unidad=None,
+                               decimales=0, meses_entre_etiquetas=36, posicion_unidad="arriba",
+                               etiqueta_ultimo=True, leyenda=None, y_min=0)
+            fg.pie(lam, x, y + alto + Cm(0.15), ancho, FUENTE,
+                   "Inflación a 23 meses; % del total de respuestas de cada encuesta (microdatos)." if k == 0 else None,
+                   h=Cm(1.4))
+        self.datos[f"{self.n:02d} Distribucion IPC 23m"] = h
 
     def tpm_esperada_vs_efectiva(self):
         """TPM efectiva (fin de mes) vs lo que esperaba la encuesta: la del mes anterior para la siguiente
