@@ -1033,7 +1033,7 @@ class ModeloBloques:
         tray = {}
         for modo in self.MODELOS + ["Combinado"]:
             L = {b: v.copy() for b, v in L0.items()}
-            for t in range(t_orig + 1, t_orig + 1 + h):
+            for t in range(t_orig + 1, min(t_orig + 1 + h, len(self.per))):   # hasta H_FIN
                 ipc = self.ipc_log(L)
                 for b in HOJAS:
                     if b == "elec":
