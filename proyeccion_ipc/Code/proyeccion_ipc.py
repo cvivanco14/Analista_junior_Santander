@@ -806,8 +806,9 @@ def supermercados_desde_html():
                     errores += 1
                     continue
                 filas += _filas_super(f.read_text(encoding="utf-8", errors="ignore"), tienda, cod, fecha)
-        if not _guardar_foto(filas, fecha, errores).empty:
-            shutil.rmtree(carpeta, ignore_errors=True)   # ~150 MB por día: queda solo el CSV
+        _guardar_foto(filas, fecha, errores)
+        shutil.rmtree(carpeta, ignore_errors=True)       # ~150 MB por día: queda solo el CSV (o nada, si no hubo
+        #                                                  precios: así no se reprocesa ni se repite el aviso)
 
 
 # ----------------------------------------------------------------------------------------------------
@@ -2559,6 +2560,32 @@ def _graficos(R):
     return figs
 
 
+def buscar_pandoc():
+    """Ruta de pandoc. Además del PATH (que puede no incluirlo si el script lo corre la macro de Excel), busca en la
+    variable PANDOC, en las carpetas de instalación de Windows (usuario y Program Files), en Anaconda y en el pandoc
+    que trae el paquete pypandoc_binary. Si no está, FileNotFoundError."""
+    candidatos = [os.environ.get("PANDOC", ""), shutil.which("pandoc") or ""]
+    if os.name == "nt":
+        for var in ("LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)", "APPDATA"):
+            if os.environ.get(var):
+                candidatos.append(str(Path(os.environ[var]) / "Pandoc" / "pandoc.exe"))
+        candidatos += [str(Path(sys.prefix) / "Library" / "bin" / "pandoc.exe"),
+                       str(Path(sys.prefix) / "Scripts" / "pandoc.exe")]
+    else:
+        candidatos += [str(Path(sys.prefix) / "bin" / "pandoc"), "/usr/local/bin/pandoc", "/usr/bin/pandoc",
+                       "/opt/homebrew/bin/pandoc"]
+    try:
+        import pypandoc
+        candidatos.append(pypandoc.get_pandoc_path())
+    except Exception:  # noqa: BLE001 - pypandoc no instalado o sin pandoc
+        pass
+    for c in candidatos:
+        if c and Path(c).is_file():
+            return c
+    raise FileNotFoundError("no encontré pandoc (instálalo desde pandoc.org o con: python -m pip install "
+                            "pypandoc_binary; o define la variable PANDOC con la ruta de pandoc.exe)")
+
+
 def construir_reporte(R, destino=None):
     base, A, B, T = R["base"], R["A"], R["B"], R["T"]
     figs = _graficos(R)
@@ -3105,7 +3132,7 @@ En Windows: `setx BDE_TOKEN "tu_token"`.
   hasta abril de 2027): <a href="{ENAP_FUENTES_ESCENARIO[0]}">Diario Concepción</a> y
   <a href="{ENAP_FUENTES_ESCENARIO[1]}">La Tercera</a>.
 """
-    cuerpo = subprocess.run(["pandoc", "-f", "markdown+tex_math_dollars", "-t", "html", "--mathjax", "--section-divs"],
+    cuerpo = subprocess.run([buscar_pandoc(), "-f", "markdown+tex_math_dollars", "-t", "html", "--mathjax", "--section-divs"],
                             input=md, capture_output=True, text=True, check=True).stdout
     plantilla = (INPUTS / "Apuntes_IPC_Chile.html").read_text(encoding="utf-8")
     ini = plantilla.find('<div class="container-fluid main-container">')
@@ -3272,7 +3299,7 @@ def main():
         try:
             construir_reporte(R)
         except FileNotFoundError as e:
-            log(f"  ⚠️ No se generó el reporte HTML ({e}); instala pandoc o usa --sin-reporte.")
+            log(f"  ⚠️ No se generó el reporte HTML ({e}). Usa --sin-reporte para omitirlo.")
     log("Listo.")
 
 if __name__ == "__main__":
