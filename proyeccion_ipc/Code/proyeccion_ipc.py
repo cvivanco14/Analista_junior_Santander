@@ -37,7 +37,7 @@ Uso (no hay que editar nada; en Spyder basta F5):
                                              # datos y fórmulas hasta 2027, borra las de proyección y la CBA)
 
 Base_Proyecciones_IPC.xlsx nunca se reemplaza: cada mes se pegan solo Velocidad, Resumen_Proyecciones, Proy_mm,
-Nowcast_ENAP, Resultados_Modelo_B, Supermercados y Macro_BDE, y se escriben los meses publicados de Indices y Productos;
+Nowcast_ENAP, Supermercados y Macro_BDE, y se escriben los meses publicados de Indices y Productos;
 el resto del libro son fórmulas que se nutren de ellas. Si el cortafuego no deja que Python descargue, Lanzador_IPC.xlsm
 (macro minuta_ipc\Code\LanzadorIPC.bas, común con la minuta) descarga con Excel, corre este script con --desde-macro y
 pega los resultados (con respaldo en Outputs\respaldo).
@@ -53,11 +53,16 @@ Credenciales del BCCh (una vez por computador; nunca se escriben en este archivo
 Requisitos: pandas, numpy, scipy, statsmodels, openpyxl, matplotlib, requests, bcchapi, keyring; pandoc para el
 reporte HTML y, opcional, LibreOffice para dejar el Excel con los valores ya calculados.
 """
+import os
+# Un solo hilo para el álgebra lineal: con las matrices chicas de estos modelos, coordinar varios hilos cuesta más
+# que el cálculo (el Modelo C estima miles de regresiones; con un hilo es ~20 veces más rápido). Antes de numpy.
+for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ.setdefault(_v, "1")
+
 import argparse
 import base64
 import io
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -234,6 +239,8 @@ AGREG_PRINCIPALES = ["IPC", "IPC sin volátiles", "Bienes SV", "Servicios SV", "
                      "Energía volátil", "Resto volátiles", "Volátiles excl. energía", "Alimentos", "Energía (INE)",
                      "IPC SAE (INE)"]
 MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+MESES_LARGOS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
+                "noviembre", "diciembre"]
 
 
 def log(msg):
@@ -1292,6 +1299,168 @@ class ModeloSubclases:
 
 
 # =====================================================================================================
+# 5b. MODELO C (PRINCIPAL): CARLOMAGNO Y TORRES (2020), MINUTA DEL BANCO CENTRAL DE CHILE
+# =====================================================================================================
+class ModeloC:
+    """Réplica, con los datos disponibles, de la minuta "Uso de modelos econométricos para la proyección de inflación
+    en el Banco Central de Chile" (Carlomagno y Torres, 2020). Para cada serie j y cada horizonte h se estima una
+    ecuación única (ecuación 1 de la minuta, estrategia c):
+
+        Δy_j,t = c + Σ_m s_m S_m,t + Σ_l φ_l Δy_j,t-l + Σ_n Σ_l λ_n,l Δy_n,t-l + Σ_q Σ_l θ_q,l Δx_q,t-l + IIS + e_t
+
+    * rezagos propios: AR de orden 13 con los coeficientes 6 a 11 en cero (l = 1..5, 12, 13);
+    * S: dummies estacionales centradas;
+    * Δy_n: los demás componentes (los 11 bloques de la partición SV/volátiles), rezagos 1 a 5;
+    * Δx_q: variables macro (Imacec, desempleo, remuneraciones, dólar, WTI, Brent y FAO), rezagos 1 a 5;
+    * predicción directa multi-período (Chevillon y Hendry, 2005): para el horizonte h todos los rezagos van de h a
+      h+4 (y 12, 13 si ≥ h), así no hace falta proyectar las variables exógenas;
+    * selección general-a-específico (aproximación de Autometrics, que solo existe en OxMetrics): se parte del modelo
+      general y se elimina, de a una, la variable con menor |t| hasta que todas tienen |t| ≥ T_CRIT;
+    * datos atípicos: saturación de impulsos simplificada (IIS): dummies para los meses con residuo estandarizado
+      mayor a 2,58 en el modelo general, que luego pasan por la misma selección.
+    Las series son los 11 bloques y los agregados de interés con historia desde 1998 (en la minuta: 54 series de la
+    canasta 2018). La proyección puntual de cada agregado es directa (Hendry y Hubrich): su propia ecuación, con los
+    rezagos de los componentes como regresores.
+    """
+    INICIO_EST = "2005-01"
+    INICIO_EVAL = "2021-01"
+    T_CRIT = 2.58     # 1%: con ~110 regresores candidatos, 5% deja demasiados (Autometrics ajusta el nivel al tamaño)
+    LAGS = 5
+    MACRO = {"imacec": "imacec_sa", "desempleo": "desempleo_sa", "remuneraciones": "rem_nom", "dolar": "tcn",
+             "wti": "wti", "brent": "brent", "fao": "fao"}
+    DIRECTOS = ["IPC", "IPC sin volátiles", "IPC volátiles", "IPC SAE (INE)", "Bienes SV", "Servicios SV",
+                "Alimentos", "Energía (INE)", "Alimentos volátiles", "Energía volátil", "Volátiles excl. energía"]
+
+    def __init__(self, base):
+        self.base = base
+        self.H = (H_FIN - base.T).n
+        self.per = pd.period_range("1998-12", H_FIN, freq="M")
+        self.T0 = self.per.get_loc(base.T)
+        largos = base.agr_largo.reindex(self.per)
+        bl = base.bloques.reindex(self.per)
+        self.series = {BLOQUES[b][0]: bl[b] for b in HOJAS}
+        for a in self.DIRECTOS:
+            if a in largos and largos[a].loc[:base.T].notna().sum() > 120:
+                self.series[a] = largos[a]
+        self.Y = pd.DataFrame({k: 100 * np.log(v).diff() for k, v in self.series.items()})     # Δlog x 100
+        self.comp = [BLOQUES[b][0] for b in HOJAS]
+        mac = base.macro.reindex(self.per)
+        X = {}
+        for k, c in self.MACRO.items():
+            if c in mac and mac[c].notna().sum() > 120:
+                x = mac[c].astype(float).ffill(limit=2)
+                X[k] = x.diff() if c == "desempleo_sa" else 100 * np.log(x).diff()
+        self.X = pd.DataFrame(X)
+        mes = self.per.month.values
+        self.S = pd.DataFrame({f"S{m}": (mes == m).astype(float) - (mes == 12) for m in range(1, 12)}, index=self.per)
+        self.seleccion = {}
+        self._cache = {}
+
+    def _regresores(self, j, h):
+        """Matriz del modelo general (GUM) para la serie j y el horizonte h (todo rezagado al menos h)."""
+        if (j, h) in self._cache:
+            return self._cache[(j, h)]
+        cols = {"c": pd.Series(1.0, index=self.per)}
+        cols.update({k: v for k, v in self.S.items()})
+        for l_ in [l for l in range(h, h + self.LAGS)] + [l for l in (12, 13) if l >= h + self.LAGS]:
+            cols[f"{j} (-{l_})"] = self.Y[j].shift(l_)
+        for n in self.comp:
+            if n != j:
+                for l_ in range(h, h + self.LAGS):
+                    cols[f"{n} (-{l_})"] = self.Y[n].shift(l_)
+        for q in self.X:
+            for l_ in range(h, h + self.LAGS):
+                cols[f"{q} (-{l_})"] = self.X[q].shift(l_)
+        self._cache[(j, h)] = pd.DataFrame(cols, index=self.per)
+        return self._cache[(j, h)]
+
+    def _gets(self, y, X):
+        """IIS simplificado y eliminación hacia atrás por |t|. Devuelve (columnas, coeficientes)."""
+        from scipy.linalg import qr, solve_triangular
+
+        def ols(Xm):
+            q, r = np.linalg.qr(Xm)
+            b = solve_triangular(r, q.T @ y)
+            e = y - Xm @ b
+            s2 = e @ e / max(len(y) - Xm.shape[1], 1)
+            ri = solve_triangular(r, np.eye(r.shape[0]))
+            return b, e, np.abs(b) / np.sqrt(np.maximum((ri ** 2).sum(axis=1) * s2, 1e-18))
+
+        # columnas linealmente dependientes (p. ej. el IPC y la suma de sus bloques): se quitan con QR con pivoteo
+        _, rr, piv = qr(X, mode="economic", pivoting=True)
+        rango = int((np.abs(np.diag(rr)) > 1e-8 * np.abs(rr[0, 0])).sum())
+        orig = np.sort(piv[:rango])
+        if 0 not in orig:
+            orig = np.r_[0, orig]
+        X = X[:, orig]
+        b, e, _ = ols(X)
+        z = (e - e.mean()) / e.std()
+        imp = np.where(np.abs(z) > 2.58)[0]
+        dummies = np.zeros((len(y), len(imp)))
+        dummies[imp, np.arange(len(imp))] = 1.0
+        Xa = np.hstack([X, dummies])
+        activos = np.arange(Xa.shape[1])
+        while True:
+            b, e, t = ols(Xa[:, activos])
+            t[0] = np.inf                                       # la constante se mantiene
+            if t.min() >= self.T_CRIT:
+                break
+            muy_bajos = t < self.T_CRIT / 4                      # primero, de a bloques los claramente irrelevantes
+            if muy_bajos.sum() > 5:
+                activos = activos[~muy_bajos]
+            else:
+                activos = np.delete(activos, int(np.argmin(t)))
+        modelo = activos < X.shape[1]
+        return list(orig[activos[modelo]]), b[modelo]
+
+
+    def _ajustar(self, j, h, t_fin):
+        """Modelo de la serie j para el horizonte h estimado con datos hasta t_fin (índice de self.per)."""
+        G = self._regresores(j, h)
+        ini = self.per.get_loc(pd.Period(self.INICIO_EST, "M"))
+        y = self.Y[j].iloc[ini:t_fin + 1]
+        M = G.iloc[ini:t_fin + 1]
+        ok = y.notna().values & M.notna().all(axis=1).values
+        cols, b = self._gets(y.values[ok], M.values[ok])
+        return G, cols, b
+
+    def proyectar(self, t_orig, series=None, h_max=None):
+        """Trayectoria de log-nivel (x100) de cada serie: efectivo hasta t_orig y, después, la suma de las
+        variaciones mensuales proyectadas con el modelo directo de cada horizonte."""
+        series = series or list(self.series)
+        h_max = min(h_max or self.H, len(self.per) - 1 - t_orig)
+        out = {}
+        for j in series:
+            L = (100 * np.log(self.series[j])).values.copy()
+            L[t_orig + 1:] = np.nan
+            for h in range(1, h_max + 1):
+                G, cols, b = self._ajustar(j, h, t_orig)
+                fila = G.iloc[t_orig + h].values[cols]
+                dy = float(fila @ b) if np.all(np.isfinite(fila)) else float(np.nanmean(self.Y[j].iloc[t_orig - 11:t_orig + 1]))
+                L[t_orig + h] = L[t_orig + h - 1] + dy
+                if t_orig == self.T0:
+                    self.seleccion[(j, h)] = [G.columns[k] for k in cols]
+            out[j] = L
+        return out
+
+    def evaluar(self, series=("IPC", "IPC sin volátiles", "IPC volátiles"), h=12):
+        trays = {}
+        for t in range(self.per.get_loc(pd.Period(self.INICIO_EVAL, "M")), self.T0):
+            trays[t] = self.proyectar(t, [s_ for s_ in series if s_ in self.series], min(h, self.T0 - t))
+        return trays
+
+    def correr(self):
+        log("Modelo C (Carlomagno-Torres): evaluación fuera de muestra…")
+        self.eval_trays = self.evaluar()
+        log("Modelo C: proyección…")
+        self.tray = self.proyectar(self.T0)
+        return self
+
+    def niveles(self):
+        return pd.DataFrame({k: np.exp(v / 100) for k, v in self.tray.items()}, index=self.per)
+
+
+# =====================================================================================================
 # 6. EVALUACIÓN COMPARADA
 # =====================================================================================================
 def _agr_log_bloques(A, L, cuales):
@@ -1303,7 +1472,7 @@ def _agr_log_sub(B, L, cuales):
     return 100 * np.log((np.exp(L[:, j] / 100) * B.w[j]).sum(axis=1) / B.w[j].sum())
 
 
-def evaluacion_comparada(A, B, base, desde="2021-01", h=12):
+def evaluacion_comparada(A, B, base, desde="2021-01", h=12, C=None):
     """Errores fuera de muestra de ambos modelos y su combinación sobre los mismos orígenes y objetivos."""
     obj = {"IPC": HOJAS, "IPC sin volátiles": SV, "IPC volátiles": VOL}
     obs = {k: 100 * np.log(base.agr_idx[k]) for k in obj}
@@ -1324,6 +1493,8 @@ def evaluacion_comparada(A, B, base, desde="2021-01", h=12):
                 x = _agr_log_bloques(A, tray_a[k], cuales)
                 series[k.replace("A_", "A: ").replace("_", " ")] = pd.Series(x, index=A.per)
             series["B: subclases"] = pd.Series(_agr_log_sub(B, trays_b[tb], cuales), index=B.per)
+            if C is not None and t in C.eval_trays and ag in C.eval_trays[t]:
+                series["C: Carlomagno-Torres"] = pd.Series(C.eval_trays[t][ag], index=C.per)
             series["Combinación A+B"] = (series["A: Combinado"].reindex(B.per) + series["B: subclases"]) / 2
             if ag == "IPC":
                 for k, v in dirs.items():
@@ -1388,13 +1559,14 @@ def _tabla_proy(agr, base, desde="2025-01"):
     return mm.loc[desde:], a12.loc[desde:], pd.DataFrame(anual)
 
 
-def modelo_A_en_subclases(base, A, B, con_nowcast=True):
+def modelo_A_en_subclases(base, A, B, con_nowcast=True, LA=None):
     """Proyección central por subclase (la que va al Excel): cada mes, el Modelo A (bloques, combinado y con nowcast de
     combustibles) se reparte entre las subclases de su bloque. Se parte de la variación del Modelo B (su dinámica
     relativa dentro del bloque) y se suma a todas las subclases libres del bloque la misma constante, de modo que el
     índice del bloque (agregado por producto, con pesos 2023) crezca exactamente lo que proyecta el Modelo A. Las
     subclases con nowcast (gasolina, diésel, parafina) quedan fijas."""
-    LA = (A.tray_nc if con_nowcast and hasattr(A, "tray_nc") else A.tray)["Combinado"]
+    if LA is None:
+        LA = (A.tray_nc if con_nowcast and hasattr(A, "tray_nc") else A.tray)["Combinado"]
     LB = B.Lp_nc if con_nowcast else B.Lp
     fij = B.fijos_desde_productos(A.fijos_prod) if con_nowcast and getattr(A, "fijos_prod", None) else {}
     info = base.prod_info
@@ -1428,8 +1600,44 @@ def modelo_A_en_subclases(base, A, B, con_nowcast=True):
     return L
 
 
-def resultados(base, A, B):
-    R = {"base": base, "A": A, "B": B, "T": base.T}
+def modelo_C_bloques(base, A, C, con_nowcast=True):
+    """Trayectoria de los 11 bloques (log x 100, en A.per) del Modelo C, cuadrada con sus proyecciones directas del
+    IPC sin volátiles y del IPC volátiles (la proyección puntual de los agregados es directa, como en la minuta del
+    BCCh): cada mes se suma a los bloques SV una misma constante para que su agregado crezca lo que dice el IPC SV
+    directo, y lo mismo con los volátiles. Con nowcast, el bloque de combustibles queda en el nowcast (ENAP y la regla
+    de la parafina) y el objetivo de volátiles se corrige por la diferencia entre el nowcast y el Modelo C."""
+    w = base.prod_info.groupby("bloque").peso.sum()
+    L = {b: (100 * np.log(base.bloques[b].reindex(A.per))).values.copy() for b in HOJAS}
+    dC = {b: np.diff(C.tray[BLOQUES[b][0]], prepend=np.nan) for b in HOJAS}
+    dSV, dVOL = (np.diff(C.tray[k], prepend=np.nan) for k in ("IPC sin volátiles", "IPC volátiles"))
+    fijos = getattr(A, "fijos_prod", None) if con_nowcast else None
+    for t in range(A.T0 + 1, len(A.per)):
+        per = A.per[t]
+        p = {b: dC[b][t] for b in HOJAS}
+        nivel = {b: w[b] * np.exp(L[b][t - 1] / 100) for b in HOJAS}
+        fijo = set()
+        if fijos and per in fijos:
+            mm_nc = nowcast_bloque_comb(base, {per: fijos[per]}, 100 * np.expm1(p["comb"] / 100), "comb")[0][per]
+            p["comb"] = 100 * np.log1p(mm_nc / 100)
+            fijo.add("comb")
+        for grupo, objetivo in ((SV, dSV[t]), (VOL, dVOL[t])):
+            if grupo is VOL and "comb" in fijo:         # el nowcast de combustibles corrige el objetivo de volátiles
+                share = nivel["comb"] / sum(nivel[b] for b in VOL)
+                objetivo = objetivo + share * (p["comb"] - dC["comb"][t])
+            libres = [b for b in grupo if b not in fijo]
+            total = sum(nivel[b] for b in grupo) * np.exp(objetivo / 100)
+            fijos_v = sum(nivel[b] * np.exp(p[b] / 100) for b in grupo if b in fijo)
+            libres_v = sum(nivel[b] * np.exp(p[b] / 100) for b in libres)
+            k = 100 * np.log(max(total - fijos_v, 1e-9) / libres_v) if libres_v > 0 else 0.0
+            for b in libres:
+                p[b] += k
+        for b in HOJAS:
+            L[b][t] = L[b][t - 1] + p[b]
+    return L
+
+
+def resultados(base, A, B, C=None):
+    R = {"base": base, "A": A, "B": B, "C": C, "T": base.T}
     # proyección central: Modelo A con nowcast de combustibles, llevado a subclases (igual que el Excel)
     R["L_central"] = modelo_A_en_subclases(base, A, B)
     R["agr_A"], R["prod_A"] = B.agregados(R["L_central"])
@@ -1441,7 +1649,17 @@ def resultados(base, A, B):
     R["agr_A_mod"] = {m: A.agregados(A.tray_nc[m] if hasattr(A, "tray_nc") else A.tray[m]) for m in A.MODELOS}
     R["agr_B"], R["prod_B"] = B.agregados(B.Lp_nc)
     R["agr_B_sin_nc"], _ = B.agregados(B.Lp)
-    for k in ["A", "B", "A_sin_nc", "B_sin_nc"]:
+    # proyección central: Modelo C (Carlomagno-Torres), bloques cuadrados con sus directos y repartidos en subclases
+    if C is not None:
+        R["L_bloques_C"] = modelo_C_bloques(base, A, C)
+        R["L_central"] = modelo_A_en_subclases(base, A, B, LA=R["L_bloques_C"])
+        R["agr_C"], R["prod_C"] = B.agregados(R["L_central"])
+        R["agr_C_sin_nc"], _ = B.agregados(modelo_A_en_subclases(base, A, B, con_nowcast=False,
+                                                                 LA=modelo_C_bloques(base, A, C, con_nowcast=False)))
+        R["agr_C_directo"] = C.niveles().loc["2018-01":]
+    else:
+        R["agr_C"], R["agr_C_sin_nc"] = R["agr_A"], R["agr_A_sin_nc"]
+    for k in ["A", "B", "A_sin_nc", "B_sin_nc", "C", "C_sin_nc"]:
         R[f"mm_{k}"], R[f"a12_{k}"], R[f"anual_{k}"] = _tabla_proy(R[f"agr_{k}"], base)
     # combinación A+B (promedio de log-niveles) para los agregados que ambos proyectan
     comunes = [a for a in R["agr_A"].columns if a in R["agr_B"].columns]
@@ -1460,7 +1678,7 @@ def resultados(base, A, B):
                                 "var_12m_dic27": (sc_lv.loc["2027-12"] / sc_lv.loc["2026-12"] - 1) * 100,
                                 "incid_dic27": inc(pd.Period("2027-12", "M"), pd.Period("2026-12", "M"))})
     # bloques (modelo A) e incidencias
-    lvA = A.niveles(A.tray_nc["Combinado"])
+    lvA = A.niveles(R["L_bloques_C"] if C is not None else A.tray_nc["Combinado"])
     wb = base.prod_info.groupby("bloque").peso.sum()
     ipcA = (lvA * wb).sum(axis=1) / 100
     R["bloques_inc"] = pd.DataFrame({
@@ -1471,14 +1689,16 @@ def resultados(base, A, B):
         "incid_dic27": ((lvA.loc["2027-12", HOJAS] - lvA.loc["2026-12", HOJAS]) * wb[HOJAS] / 100 / ipcA["2026-12"] * 100).values})
     # evaluación
     log("Evaluación comparada…")
-    R["ev"] = evaluacion_comparada(A, B, base)
+    R["ev"] = evaluacion_comparada(A, B, base, C=C)
     R["rmse"] = resumen_rmse(R["ev"])
     R["rmse_pos23"] = resumen_rmse(R["ev"][R["ev"].origen >= "2023-07"])
     dm = []
     for muestra, ev in [("2021-2026", R["ev"]), ("jul.2023-2026", R["ev"][R["ev"].origen >= "2023-07"])]:
         for m1, m2 in [("A: Combinado", "AR estacional agregado"), ("A: Combinado", "Paseo aleatorio 12m"),
                        ("A: M3 ECM tc", "A: Combinado"), ("B: subclases", "A: Combinado"),
-                       ("Combinación A+B", "A: Combinado"), ("A: Combinado", "EEE (mediana)")]:
+                       ("Combinación A+B", "A: Combinado"), ("A: Combinado", "EEE (mediana)"),
+                       ("C: Carlomagno-Torres", "A: Combinado"), ("C: Carlomagno-Torres", "AR estacional agregado"),
+                       ("C: Carlomagno-Torres", "Paseo aleatorio 12m"), ("C: Carlomagno-Torres", "B: subclases")]:
             for h, col in [(1, "err_mm"), (3, "err_12m"), (12, "err_12m")]:
                 if "EEE" in m2 and h != 1:
                     continue
@@ -1534,7 +1754,8 @@ def velocidad_sv(agr, base):
 
 def guardar_csv(R):
     TABLAS.mkdir(parents=True, exist_ok=True)
-    for k in ["a12_A", "a12_B", "a12_AB", "mm_A", "mm_B", "anual_A", "anual_B", "anual_AB", "anual_A_sin_nc",
+    for k in ["a12_C", "mm_C", "anual_C", "anual_C_sin_nc",
+              "a12_A", "a12_B", "a12_AB", "mm_A", "mm_B", "anual_A", "anual_B", "anual_AB", "anual_A_sin_nc",
               "anual_B_sin_nc", "sc_mm", "rmse", "rmse_pos23", "dm", "enap_bt", "sc_inc", "bloques_inc"]:
         R[k].to_csv(TABLAS / f"{k}.csv")
     R["base"].validacion.to_csv(TABLAS / "validacion.csv", index=False)
@@ -1623,15 +1844,15 @@ def construir_excel(R, destino=None, hojas=None, base_ipc=False):
         ("3. Indices: historia efectiva (INE, y empalme del Excel automatizado para 2018-2022) y proyección por fórmula:", False),
         ("   índice(t) = índice(t-1) × (1 + Proy_mm(t)/100).", False),
         ("4. Proy_mm: variación mensual por subclase, con las mismas columnas que Indices. Meses publicados: variación efectiva;", False),
-        ("   meses proyectados (amarillo, editables): Modelo A (bloques)", False),
-        ("   con nowcast de combustibles, repartido entre las subclases de cada bloque (su suma replica el Modelo A).", False),
+        ("   meses proyectados (editables): Modelo C (Carlomagno y Torres, 2020, minuta del BCCh) con nowcast de", False),
+        ("   combustibles, repartido entre las subclases de cada bloque (su suma replica el Modelo C).", False),
         ("   Gasolina y diésel hasta mar-27 están enlazados a Nowcast_ENAP: al cambiar un informe de ENAP se recalcula todo.", False),
         ("5. Agregados: índices de IPC, sin volátiles, volátiles, alimentos, energía, SAE, etc. con SUMPRODUCT.", False),
         ("6. Var_mm y Var_12m: variaciones de los agregados. Incidencias: aporte de cada componente al IPC.", False),
         ("7. Var_mm_subclases y Difusion: % de subclases con alza en cada mes, contra el rango histórico 2001-2023.", False),
-        ("8. Resumen: dic/dic y promedio anual 2026-2027 de este libro (Modelo A, editable) y del Modelo B (referencia).", False),
+        ("8. Resumen: dic/dic y promedio anual 2026-2027 de este libro (Modelo C, editable) y del Modelo A (referencia).", False),
         ("9. Resumen_Proyecciones: var. mensual y en 12 meses 2025-2027 de las clases del BCCh (como en el Excel automatizado),", False),
-        ("   con el Modelo B (subclases) y la EEE como memo, y dic/dic y promedios anuales.", False),
+        ("   con el Modelo A (bloques) y la EEE como memo, y dic/dic y promedios anuales.", False),
         ("10. Productos: 283 productos; historia del INE y proyección = índice del último mes × variación de su subclase", False),
         ("    (hoja Indices). La última fila recalcula el IPC desde los productos como control.", False),
         ("11. Modelo_agregados, Evaluacion, Macro_BDE, Fuentes: resultados y datos de respaldo (valores).", False),
@@ -1837,9 +2058,9 @@ def construir_excel(R, destino=None, hojas=None, base_ipc=False):
     ws.freeze_panes = "A2"
 
     # ---------------------------------------------------------------------- Resumen
-    ws = hoja("Resumen", ["Agregado", "Dic-26 12m (libro, Modelo A)", "Dic-27 12m (libro)", "Promedio 2026 (libro)",
-                          "Promedio 2027 (libro)", "Dic-26 12m Modelo A (Python)", "Dic-27 12m Modelo A (Python)",
-                          "Dic-26 12m Modelo B (referencia)", "Dic-27 12m Modelo B (referencia)"], {1: 26})
+    ws = hoja("Resumen", ["Agregado", "Dic-26 12m (libro, Modelo C)", "Dic-27 12m (libro)", "Promedio 2026 (libro)",
+                          "Promedio 2027 (libro)", "Dic-26 12m Modelo C (Python)", "Dic-27 12m Modelo C (Python)",
+                          "Dic-26 12m Modelo A (referencia)", "Dic-27 12m Modelo A (referencia)"], {1: 26})
     j26, j27 = col_mes[pd.Period("2026-12", "M")], col_mes[pd.Period("2027-12", "M")]
     rango_anio = lambda y: f"{L_(col_mes[pd.Period(f'{y}-01', 'M')])}{{r}}:{L_(col_mes[pd.Period(f'{y}-12', 'M')])}{{r}}"
     for i, a in enumerate(agr, start=2):
@@ -1848,7 +2069,7 @@ def construir_excel(R, destino=None, hojas=None, base_ipc=False):
         ws.cell(i, 2, f"=Var_12m!{L_(j26)}{r}"); ws.cell(i, 3, f"=Var_12m!{L_(j27)}{r}")
         for k, y in [(4, 2026), (5, 2027)]:
             ws.cell(i, k, f"=(AVERAGE(Agregados!{rango_anio(y).format(r=r)})/AVERAGE(Agregados!{rango_anio(y - 1).format(r=r)})-1)*100")
-        for k, key, y in [(6, "anual_A", 2026), (7, "anual_A", 2027), (8, "anual_B", 2026), (9, "anual_B", 2027)]:
+        for k, key, y in [(6, "anual_C", 2026), (7, "anual_C", 2027), (8, "anual_A", 2026), (9, "anual_A", 2027)]:
             t = R[key]
             col = f"dic-{str(y)[2:]} (12m)"
             if a in t.index:
@@ -1894,7 +2115,7 @@ def construir_excel(R, destino=None, hojas=None, base_ipc=False):
                   f"{mes_txt(base.T)}; desde {mes_txt(base.T + 1)}, proyección del libro (Proy_mm y Nowcast_ENAP).").font = B_
     fila = 3
     eee_mes = base.macro["eee_mm_mes"]
-    for titulo, hoja_var, memo in [("Var. mensual", "Var_mm", "mm_B"), ("Var. 12 meses", "Var_12m", "a12_B")]:
+    for titulo, hoja_var, memo in [("Var. mensual", "Var_mm", "mm_A"), ("Var. 12 meses", "Var_12m", "a12_A")]:
         ws.cell(fila, 1, titulo).font = Font(bold=True, size=12)
         fila += 1
         for j, h in [(1, "Clase"), (2, "Peso")]:
@@ -1915,7 +2136,7 @@ def construir_excel(R, destino=None, hojas=None, base_ipc=False):
                 if p > base.T:
                     c.fill = F_PROY
             fila += 1
-        ws.cell(fila, 1, "Memo: IPC Modelo B (subclases, referencia)").font = Font(italic=True)
+        ws.cell(fila, 1, "Memo: IPC Modelo A (bloques, referencia)").font = Font(italic=True)
         for p in meses_res:
             v = R[memo]["IPC"].get(p)
             if v is not None and np.isfinite(v):
@@ -1982,8 +2203,9 @@ def construir_excel(R, destino=None, hojas=None, base_ipc=False):
         ws.freeze_panes = "B2"
         return ws
 
-    ma = pd.concat({"m/m Modelo A": R["mm_A"].T, "12m Modelo A": R["a12_A"].T,
-                    "12m Modelo B (referencia)": R["a12_B"].T}).loc[:, lambda d: d.columns >= base.T - 9]
+    ma = pd.concat({"m/m Modelo C (central)": R["mm_C"].T, "12m Modelo C (central)": R["a12_C"].T,
+                    "m/m Modelo A": R["mm_A"].T, "12m Modelo A": R["a12_A"].T,
+                    "12m Modelo B": R["a12_B"].T}).loc[:, lambda d: d.columns >= base.T - 9]
     ma.index = [f"{a} | {b}" for a, b in ma.index]
     ma.index.name = "Medida | agregado"
     valores("Modelo_agregados", ma, ancho=12).column_dimensions["A"].width = 44
@@ -2011,10 +2233,18 @@ def construir_excel(R, destino=None, hojas=None, base_ipc=False):
                 "foto (referencia: no entra en la proyección central). var_mm_*: índice Jevons mensual, cuando hay dos meses de fotos.")
         ws_s.cell(len(res) + 3, 1, nota)
     valores("Nowcast_backtest", R["enap_bt"], index=False)
-    # Resultados del Modelo B (subclases), como referencia: Proy_mm queda con la proyección central (Modelo A)
+    C = R.get("C")
+    if C is not None and C.seleccion:
+        filas_c = [{"Serie": j, "Horizonte (meses)": h, "N° regresores": len(v),
+                    "Regresores seleccionados (además de la constante)": ", ".join(x for x in v if x != "c")}
+                   for (j, h), v in sorted(C.seleccion.items(), key=lambda kv: (list(C.series).index(kv[0][0]), kv[0][1]))]
+        ws_c = valores("Modelo_C_especificacion", pd.DataFrame(filas_c), index=False, ancho=16)
+        ws_c.column_dimensions["A"].width = 36
+        ws_c.column_dimensions["D"].width = 160
+    # Resultados del Modelo B (subclases), como referencia: Proy_mm queda con la proyección central (Modelo C)
     desde_res = pd.Period("2025-01", "M")
     mb = pd.concat({"m/m Modelo B": R["mm_B"].T, "12m Modelo B": R["a12_B"].T,
-                    "12m central (Modelo A)": R["a12_A"].T}).loc[:, lambda d: d.columns >= desde_res]
+                    "12m central (Modelo C)": R["a12_C"].T}).loc[:, lambda d: d.columns >= desde_res]
     scB = B.niveles(B.Lp_nc).pct_change() * 100
     scB = scB.loc[base.T + 1:].T
     scB.index = [f"m/m subclase Modelo B | {c} {base.sc_info.glosa[c].capitalize()}" for c in scB.index]
@@ -2025,7 +2255,7 @@ def construir_excel(R, destino=None, hojas=None, base_ipc=False):
     ws_b.column_dimensions["A"].width = 60
     fila = len(mb) + 3
     ws_b.cell(fila, 1, "Resumen anual (%)").font = B_
-    anual = pd.concat({"Modelo B": R["anual_B"], "Central (Modelo A)": R["anual_A"]}, axis=1)
+    anual = pd.concat({"Modelo B": R["anual_B"], "Modelo A": R["anual_A"], "Central (Modelo C)": R["anual_C"]}, axis=1)
     for j, (mod, col) in enumerate(anual.columns, start=2):
         ws_b.cell(fila + 1, j, f"{col} {mod}").font = B_
     for i, (ag, row) in enumerate(anual.iterrows(), start=fila + 2):
@@ -2034,9 +2264,9 @@ def construir_excel(R, destino=None, hojas=None, base_ipc=False):
             if np.isfinite(v):
                 ws_b.cell(i, j, round(float(v), 3)).number_format = "0.00"
     ws_b.cell(i + 2, 1, f"Último IPC efectivo: {mes_txt(base.T)}. Modelo B: 172 subclases ancladas a expectativas, "
-                        "con nowcast de combustibles. Es referencia: la proyección central (Proy_mm) es el Modelo A.")
+                        "con nowcast de combustibles. Es referencia: la proyección central (Proy_mm) es el Modelo C.")
     # Velocidad del IPC sin volátiles (como el BCCh): bienes y servicios SV desestacionalizados por separado
-    vel = velocidad_sv(R["agr_A"], base)
+    vel = velocidad_sv(R["agr_C"], base)
     vel["Tipo"] = np.where(vel.index <= base.T, "Efectivo", "Proyección")
     vel.index.name = "periodo"
     ws_v = valores("Velocidad", vel, ancho=14)
@@ -2061,7 +2291,8 @@ def construir_excel(R, destino=None, hojas=None, base_ipc=False):
         "Clasificación sin volátiles / volátiles: matriz_productos.csv (BCCh, canasta 2023).",
     ]})
     valores("Fuentes", fuentes, index=False, ancho=120)
-    orden = ["LEEME", "Resumen", "Resumen_Proyecciones", "Proy_mm", "Nowcast_ENAP", "Resultados_Modelo_B", "Agregados",
+    orden = ["LEEME", "Resumen", "Resumen_Proyecciones", "Proy_mm", "Nowcast_ENAP", "Modelo_C_especificacion",
+             "Resultados_Modelo_B", "Agregados",
              "Var_mm", "Var_12m", "Incidencias", "Difusion", "Velocidad", "Indices", "Productos", "Var_mm_subclases",
              "Subclases", "Matriz", "Modelo_agregados", "Incidencias_bloques_A", "Evaluacion", "Test_DM",
              "Nowcast_backtest", "Supermercados", "Macro_BDE", "Fuentes"]
@@ -2108,8 +2339,9 @@ _MINUTA = _carpeta_minuta()
 BASE_IPC = (Path(os.environ["BASE_IPC"]) if os.environ.get("BASE_IPC")
             else (_MINUTA or PROYECTO) / "Outputs" / "Base_IPC.xlsx")
 # Libros de trabajo (nunca se reemplazan: se pegan solo las hojas del script):
-#  - Base_Proyecciones_IPC.xlsx (Outputs de este proyecto): datos y fórmulas del IPC + proyección central (Modelo A con
-#    nowcast de combustibles), Resultados_Modelo_B, Velocidad y, copiada una vez desde Base_IPC, Perfil_Agregados.
+#  - Base_Proyecciones_IPC.xlsx (Outputs de este proyecto): datos y fórmulas del IPC + proyección central (Modelo C,
+#    Carlomagno y Torres 2020, con nowcast de combustibles), Velocidad y, copiada una vez desde Base_IPC,
+#    Perfil_Agregados. Los modelos A y B (y la especificación del C) quedan en Proyeccion_IPC_completo.xlsx.
 #  - Base_IPC.xlsx (de la minuta): solo datos publicados, sin proyecciones. Su estructura (hojas de datos con columnas
 #    hasta H_FIN) la crea una vez este script con --crear-base-ipc; después la mantiene la Minuta IPC.
 BASE_PROY = OUTPUTS / "Base_Proyecciones_IPC.xlsx"
@@ -2123,9 +2355,10 @@ HOJAS_DATOS = ["Indices", "Productos", "Agregados", "Var_mm", "Var_12m", "Var_mm
 # Cada mes se pegan solo las hojas con datos y supuestos; las demás son fórmulas que se nutren de ellas (y de Indices y
 # Productos, cuyos meses publicados se escriben celda a celda). Todas las HOJAS_BASE se pegan solo la primera vez, si
 # cambia la estructura (p. ej. el horizonte H_FIN) o con --rehacer-base.
-HOJAS_MENSUALES = ["Velocidad", "Resumen_Proyecciones", "Proy_mm", "Nowcast_ENAP", "Resultados_Modelo_B",
+HOJAS_MENSUALES = ["Velocidad", "Resumen_Proyecciones", "Proy_mm", "Nowcast_ENAP",
                    "Supermercados", "Macro_BDE"]
 HOJAS_BASE = HOJAS_DATOS + HOJAS_MENSUALES
+SACAR_DE_BASE_PROY = ["Resultados_Modelo_B"]   # quedó en el libro completo (modelos alternativos)
 HOJAS_PROPIAS_BASE_IPC = ["Perfil_Agregados"]               # se copian de Base_IPC si faltan en Base_Proyecciones
 SACAR_DE_BASE_IPC = ["Resumen_Proyecciones", "Proy_mm", "Nowcast_ENAP", "Supermercados", "Macro_BDE",
                      "Nowcast_backtest", "Resultados_Modelo_B", "CBA"]
@@ -2461,7 +2694,8 @@ def _graficos(R):
     fig, axs = plt.subplots(1, 2, figsize=(9.6, 3.6), sharey=False)
     for ax, (tit, r) in zip(axs, [("Orígenes ene-21 a sep-26", R["rmse"]), ("Orígenes jul-23 a sep-26", R["rmse_pos23"])]):
         r = r[(r.agregado == "IPC") & (r.h <= 12)]
-        for m, c, lab in [("A: Combinado", AZ, "A: bloques combinado"), ("A: M3 ECM tc", VI, "A: M3 tendencia común"),
+        for m, c, lab in [("C: Carlomagno-Torres", "#EC0000", "C: Carlomagno-Torres (central)"),
+                          ("A: Combinado", AZ, "A: bloques combinado"), ("A: M3 ECM tc", VI, "A: M3 tendencia común"),
                           ("B: subclases", AG, "B: subclases"), ("AR estacional agregado", NA, "AR sobre el IPC"),
                           ("Paseo aleatorio 12m", AM, "Paseo aleatorio")]:
             x = r[r.modelo == m].set_index("h").rmse_12m
@@ -2475,13 +2709,13 @@ def _graficos(R):
 
     # 2. IPC 12m: historia y proyecciones
     fig, ax = plt.subplots(figsize=(9.2, 4.0))
-    a12 = {k: R[f"a12_{k}"]["IPC"] for k in ["A", "B"]}
+    a12 = {k: R[f"a12_{k}"]["IPC"] for k in ["C", "A", "B"]}
     h = base.agr_idx["IPC"].pct_change(12).loc["2023-01":T] * 100
     ax.axhspan(2, 4, color="#f1f0ec", zorder=0)
     ax.axhline(3, color=T2, lw=0.8, ls=(0, (4, 3)))
     ax.plot(h.index.to_timestamp(), h.values, color=TI, lw=2, label="IPC efectivo (INE)")
-    for k, c, lab, ls in [("A", AZ, "Proyección central: Modelo A + nowcast de combustibles", "-"),
-                          ("B", AG, "Modelo B: subclases (referencia)", (0, (3, 2)))]:
+    for k, c, lab, ls in [("C", "#EC0000", "Central: Modelo C (Carlomagno-Torres) + nowcast de combustibles", "-"),
+                          ("A", AZ, "Modelo A: bloques", (0, (3, 2))), ("B", AG, "Modelo B: subclases", (0, (1, 2)))]:
         x = a12[k].loc[T:]
         ax.plot(x.index.to_timestamp(), x.values, color=c, lw=2, ls=ls, label=lab)
     m = base.macro
@@ -2502,7 +2736,7 @@ def _graficos(R):
                                  "Energía volátil", "Servicios SV"]):
         hh = base.agr_idx[ag].pct_change(12).loc["2024-01":T] * 100
         ax.plot(hh.index.to_timestamp(), hh.values, color=TI, lw=1.8)
-        for k, c, ls in [("A", AZ, "-"), ("B", AG, (0, (3, 2)))]:
+        for k, c, ls in [("C", "#EC0000", "-"), ("A", AZ, (0, (3, 2))), ("B", AG, (0, (1, 2)))]:
             x = R[f"a12_{k}"][ag].loc[T:]
             ax.plot(x.index.to_timestamp(), x.values, color=c, lw=1.8, ls=ls)
         ax.axhline(3, color=T2, lw=0.7, ls=(0, (4, 3)))
@@ -2510,10 +2744,11 @@ def _graficos(R):
         ax.xaxis.set_major_locator(matplotlib.dates.YearLocator())
         ax.xaxis.set_major_formatter(matplotlib.dates.DateFormatter("%Y"))
         ax.tick_params(labelsize=8)
-    hs = [matplotlib.lines.Line2D([], [], color=c, lw=2, ls=ls) for c, ls in ((TI, "-"), (AZ, "-"), (AG, (0, (3, 2))))]
+    hs = [matplotlib.lines.Line2D([], [], color=c, lw=2, ls=ls) for c, ls in ((TI, "-"), ("#EC0000", "-"), (AZ, (0, (3, 2))),
+                                                                             (AG, (0, (1, 2))))]
     fig.supylabel("Variación en 12 meses (%)", fontsize=9, color=T2)
     fig.tight_layout(rect=(0, 0, 1, 0.95))
-    fig.legend(hs, ["Efectivo", "Central (Modelo A + nowcast)", "Modelo B (referencia)"], loc="upper center", ncol=3, fontsize=9)
+    fig.legend(hs, ["Efectivo", "Central (Modelo C + nowcast)", "Modelo A", "Modelo B"], loc="upper center", ncol=4, fontsize=9)
     figs["agregados"] = png(fig)
 
     # 4. incidencias por bloque (modelo A)
@@ -2526,7 +2761,7 @@ def _graficos(R):
     ax.axvline(0, color=T2, lw=0.8)
     ax.set_xlabel("Incidencia en la inflación de 12 meses (pp)")
     ax.legend(fontsize=8.5, loc="lower right")
-    ax.set_title("Modelo A: aporte de cada bloque a la inflación de diciembre", loc="left", fontsize=10.5, color=TI)
+    ax.set_title("Proyección central (Modelo C): aporte de cada bloque a la inflación de diciembre", loc="left", fontsize=10.5, color=TI)
     figs["incid"] = png(fig)
 
     # 5. ENAP: precio diario
@@ -2558,6 +2793,235 @@ def _graficos(R):
     ax.set_title("Difusión del IPC", loc="left", fontsize=10.5, color=TI)
     figs["difusion"] = png(fig)
     return figs
+
+
+def construir_minuta_modelos(R, destino=None):
+    """Minuta (PDF, formato Santander) que explica los modelos C (principal), A y B y compara sus proyecciones."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY
+    from reportlab.lib.pagesizes import letter
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import cm
+    from reportlab.platypus import (HRFlowable, Image, KeepTogether, ListFlowable, ListItem, PageBreak, Paragraph,
+                                    SimpleDocTemplate, Spacer, Table, TableStyle)
+
+    base, T, C = R["base"], R["T"], R.get("C")
+    autor = "Gerencia de Estudios"
+    rojo, gris = colors.HexColor("#EC0000"), colors.HexColor("#595959")
+    hoy = pd.Timestamp.today()
+    mes = f"{MESES_LARGOS[T.month - 1]} {T.year}"
+    destino = destino or OUTPUTS / f"Minuta_Modelos_IPC_{mes_txt(T)}.pdf"
+    E = {
+        "titulo": ParagraphStyle("t", fontName="Helvetica-Bold", fontSize=15, leading=19, textColor=rojo),
+        "fecha": ParagraphStyle("f", fontName="Helvetica-Bold", fontSize=10.5, leading=14, spaceBefore=8),
+        "autor": ParagraphStyle("a", fontName="Helvetica-Oblique", fontSize=9, leading=12, textColor=gris),
+        "h1": ParagraphStyle("h1", fontName="Helvetica-Bold", fontSize=13, leading=17, textColor=rojo, spaceBefore=8,
+                             spaceAfter=4),
+        "h2": ParagraphStyle("h2", fontName="Helvetica-Bold", fontSize=10.5, leading=14, spaceBefore=6, spaceAfter=2),
+        "texto": ParagraphStyle("x", fontName="Helvetica", fontSize=9.3, leading=12.6, alignment=TA_JUSTIFY,
+                                spaceAfter=4),
+        "celda": ParagraphStyle("c", fontName="Helvetica", fontSize=7.8, leading=9.4),
+        "celda_c": ParagraphStyle("cc", fontName="Helvetica-Bold", fontSize=7.8, leading=9.4, alignment=TA_CENTER,
+                                  textColor=colors.white),
+        "caption": ParagraphStyle("cap", fontName="Helvetica-Bold", fontSize=8.8, leading=11, spaceBefore=8, spaceAfter=3),
+        "nota": ParagraphStyle("n", fontName="Helvetica", fontSize=7, leading=9, textColor=gris, alignment=TA_JUSTIFY),
+    }
+    P = lambda t, e="texto": Paragraph(t, E[e])  # noqa: E731
+    an = {k: R[f"anual_{k}"] for k in ("C", "A", "B")}
+    v = lambda k, ag, col: an[k].loc[ag, col] if ag in an[k].index else np.nan  # noqa: E731
+    m = base.macro
+    ult = lambda c: m[c].dropna().iloc[-1] if c in m and m[c].notna().any() else np.nan  # noqa: E731
+    rr = R["rmse"]
+    rm = lambda mod, ag, h, c: rr[(rr.modelo == mod) & (rr.agregado == ag) & (rr.h == h)][c].iloc[0] \
+        if len(rr[(rr.modelo == mod) & (rr.agregado == ag) & (rr.h == h)]) else np.nan  # noqa: E731
+
+    def tabla(filas, anchos, titulo, nota=None, texto=False):
+        """texto=True: todas las celdas con salto de línea (cuadros de texto); si no, solo la primera columna."""
+        datos = [[Paragraph(str(c), E["celda_c"]) for c in filas[0]]]
+        datos += [[Paragraph(str(c), E["celda"]) if j == 0 or texto else c for j, c in enumerate(f)] for f in filas[1:]]
+        t = Table(datos, colWidths=[a * cm for a in anchos], repeatRows=1)
+        est = [("FONT", (0, 0), (-1, -1), "Helvetica", 7.8), ("ALIGN", (1, 1), (-1, -1), "CENTER"),
+               ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("BACKGROUND", (0, 0), (-1, 0), rojo),
+               ("LINEBELOW", (0, -1), (-1, -1), 0.8, rojo), ("TOPPADDING", (0, 0), (-1, -1), 2),
+               ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]
+        est += [("BACKGROUND", (0, i), (-1, i), colors.HexColor("#F2F2F2")) for i in range(2, len(datos), 2)]
+        t.setStyle(TableStyle(est))
+        return KeepTogether([P(titulo, "caption"), t] + ([P(nota, "nota")] if nota else []))
+
+    # ---- cuadros
+    ags = ["IPC", "IPC sin volátiles", "IPC volátiles", "IPC SAE (INE)", "Bienes SV", "Servicios SV", "Alimentos",
+           "Energía (INE)"]
+    f1 = [["Agregado", f"{mes_txt(T)} efectivo", "Dic-26 C", "Dic-26 A", "Dic-26 B", "Dic-27 C", "Dic-27 A",
+           "Dic-27 B", "Prom. 2027 C"]]
+    for ag in ags:
+        ef = base.agr_idx[ag].pct_change(12).loc[T] * 100 if ag in base.agr_idx else np.nan
+        f1.append([ag, _f(ef)] + [_f(v(k, ag, "dic-26 (12m)")) for k in "CAB"]
+                  + [_f(v(k, ag, "dic-27 (12m)")) for k in "CAB"] + [_f(v("C", ag, "promedio 2027"))])
+    f1.append(["EEE: IPC", "", _f(ult("eee_dic26")), "", "", _f(ult("eee_dic27")), "", "", ""])
+    f1.append(["EEE: IPC sin volátiles", "", _f(ult("eee_sv_dic26")), "", "", _f(ult("eee_sv_dic27")), "", "", ""])
+    meses_p = [p_ for p_ in R["mm_C"].index if p_ > T][:6]
+    f2 = [["Modelo"] + [mes_txt(p_) for p_ in meses_p]]
+    for k, lab in (("C", "C: Carlomagno-Torres (central)"), ("A", "A: bloques"), ("B", "B: subclases")):
+        f2.append([lab] + [_f(R[f"mm_{k}"]["IPC"].get(p_, np.nan), 2) for p_ in meses_p])
+    f2.append(["EEE (mes siguiente al último dato)", _f(ult("eee_mm_mes"), 2)] + [""] * (len(meses_p) - 1))
+    mods = [("C: Carlomagno-Torres", "C: Carlomagno-Torres"), ("A: Combinado", "A: bloques"),
+            ("B: subclases", "B: subclases"), ("AR estacional agregado", "AR estacional sobre el IPC"),
+            ("Paseo aleatorio 12m", "Paseo aleatorio")]
+    f3 = [["Modelo", "IPC m/m h=1", "IPC 12m h=3", "IPC 12m h=6", "IPC 12m h=12", "SV m/m h=1", "SV 12m h=12"]]
+    for mod, lab in mods:
+        f3.append([lab, _f(rm(mod, "IPC", 1, "rmse_mm"), 2), _f(rm(mod, "IPC", 3, "rmse_12m"), 2),
+                   _f(rm(mod, "IPC", 6, "rmse_12m"), 2), _f(rm(mod, "IPC", 12, "rmse_12m"), 2),
+                   _f(rm(mod, "IPC sin volátiles", 1, "rmse_mm"), 2), _f(rm(mod, "IPC sin volátiles", 12, "rmse_12m"), 2)])
+    f4 = [["", "Modelo C (principal)", "Modelo A", "Modelo B"],
+          ["Base", "Minuta BCCh, Carlomagno y Torres (2020)", "Partición de Carlomagno, Fornero y Sansone; tendencias "
+           "comunes de Carlomagno y Espasa", "Mismo enfoque del A aplicado a subclases"],
+          ["Series", f"{len(C.series) if C else 22} series: 11 bloques y agregados de interés", "11 bloques",
+           "172 subclases"],
+          ["Ecuación", "AR propio (1-5, 12, 13), estacionalidad, rezagos de componentes y macro",
+           "4 versiones: estacional, AR(2), ARDL macro y ECM de tendencia común", "AR(1) acotado, estacionalidad y ECM "
+           "frente a su bloque"],
+          ["Especificación", "Selección general-a-específico al 1% (aprox. Autometrics) e impulsos (IIS)",
+           "Fija; las 4 versiones se combinan por su error fuera de muestra", "Fija"],
+          ["Horizontes", "Directo: un modelo por horizonte", "Iterado mes a mes", "Iterado mes a mes"],
+          ["Ancla", "Ninguna: converge a la media de la muestra", "Expectativas EEE a 2 años", "Expectativas EEE a 2 años"],
+          ["Agregados", "Directos (IPC SV y volátiles) con rezagos de componentes", "Suma de bloques", "Suma de subclases"]]
+
+    # ---- gráficos
+    def grafico(ag, archivo):
+        fig, ax = plt.subplots(figsize=(6.6, 3.3))
+        h = base.agr_idx[ag].pct_change(12).loc["2023-01":T] * 100
+        ax.plot(h.index.to_timestamp(), h.values, color="#000000", lw=2, label="Efectivo")
+        for k, c, ls, lab in (("C", "#EC0000", "-", "C (central)"), ("A", "#4DC4CA", "--", "A"), ("B", "#B2B2B2", ":", "B")):
+            x = R[f"a12_{k}"][ag].loc[T:]
+            ax.plot(x.index.to_timestamp(), x.values, color=c, lw=2, ls=ls, label=lab)
+        ax.axhline(3, color="#595959", lw=0.8, ls=(0, (4, 3)))
+        for lado in ("top", "right", "left"):
+            ax.spines[lado].set_visible(False)
+        ax.grid(axis="y", color="#E5E5E5")
+        ax.tick_params(labelsize=8, length=0)
+        ax.legend(fontsize=8, frameon=False, ncol=4, loc="upper center", bbox_to_anchor=(0.5, 1.12))
+        fig.tight_layout()
+        ruta = OUTPUTS / "temporal" / archivo
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(ruta, dpi=200)
+        plt.close(fig)
+        return Image(str(ruta), width=16.5 * cm, height=8.25 * cm)
+
+    c26, c27 = v("C", "IPC", "dic-26 (12m)"), v("C", "IPC", "dic-27 (12m)")
+    bullets = [
+        f"<b>Proyección central (Modelo C): IPC de {_f(c26)}% a dic-26 y {_f(c27)}% a dic-27</b>; IPC sin volátiles "
+        f"{_f(v('C', 'IPC sin volátiles', 'dic-26 (12m)'))}% y {_f(v('C', 'IPC sin volátiles', 'dic-27 (12m)'))}%. "
+        f"Incluye el IPC de {mes_txt(T)} y el nowcast de combustibles hasta {mes_txt(ENAP_HASTA)}.",
+        f"<b>Los modelos alternativos</b> dan para dic-27 {_f(v('A', 'IPC', 'dic-27 (12m)'))}% (A, bloques anclados a "
+        f"expectativas) y {_f(v('B', 'IPC', 'dic-27 (12m)'))}% (B, subclases). La EEE espera {_f(ult('eee_dic26'))}% "
+        f"para dic-26 y {_f(ult('eee_dic27'))}% para dic-27.",
+        f"<b>Error fuera de muestra (orígenes ene-21 a {mes_txt(T - 1)}):</b> a un mes, el C tiene un error de "
+        f"{_f(rm('C: Carlomagno-Torres', 'IPC', 1, 'rmse_mm'), 2)} pp en la variación mensual del IPC, frente a "
+        f"{_f(rm('A: Combinado', 'IPC', 1, 'rmse_mm'), 2)} del A y {_f(rm('B: subclases', 'IPC', 1, 'rmse_mm'), 2)} del "
+        f"B; a doce meses, {_f(rm('C: Carlomagno-Torres', 'IPC', 12, 'rmse_12m'), 2)}, "
+        f"{_f(rm('A: Combinado', 'IPC', 12, 'rmse_12m'), 2)} y {_f(rm('B: subclases', 'IPC', 12, 'rmse_12m'), 2)} pp en "
+        "la inflación a 12 meses.",
+        "<b>El Modelo C no tiene ancla de expectativas:</b> a horizontes largos converge a la media de la muestra (desde "
+        "2005), como advierte la minuta del BCCh; conviene contrastarlo con la EEE y con el Modelo A.",
+    ]
+    sel = C.seleccion if C else {}
+    n_reg = np.mean([len(x) for x in sel.values()]) if sel else np.nan
+    ejemplo = ", ".join(x for x in sel.get(("IPC", 1), []) if x != "c")[:600]
+
+    h = [
+        P("Modelos de proyección del IPC: Modelo C (principal), A y B", "titulo"),
+        P(f"{hoy.day} de {MESES_LARGOS[hoy.month - 1]} de {hoy.year} "
+          f"· datos a {mes_txt(T)}", "fecha"),
+        P(f"Autor: {autor}", "autor"), Spacer(1, 4), HRFlowable(width="100%", thickness=1.2, color=rojo, spaceAfter=6),
+        P("Principales resultados", "h1"),
+        ListFlowable([ListItem(P(b), value="■", bulletColor=rojo, bulletFontSize=7) for b in bullets],
+                     bulletType="bullet", start="■", leftIndent=14),
+        tabla(f1, [4.0, 1.7, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.7],
+              "Cuadro 1: Inflación en 12 meses proyectada por modelo (%)",
+              "C = Modelo C (Carlomagno y Torres, 2020), central; A = bloques; B = subclases. Prom. 2027: variación del "
+              "promedio anual. EEE: última Encuesta de Expectativas Económicas."),
+        tabla(f2, [5.2] + [1.9] * len(meses_p), "Cuadro 2: IPC, variación mensual proyectada (%)"),
+        KeepTogether([P("Gráfico 1: IPC, inflación en 12 meses efectiva y proyectada (%)", "caption"),
+                      grafico("IPC", "minuta_g1.png")]),
+        KeepTogether([P("Gráfico 2: IPC sin volátiles, inflación en 12 meses (%)", "caption"),
+                      grafico("IPC sin volátiles", "minuta_g2.png")]),
+        PageBreak(),
+        P("1. Modelo C (principal): la metodología del Banco Central", "h1"),
+        P("Replica, con los datos disponibles, la minuta <i>Uso de modelos econométricos para la proyección de "
+          "inflación en el Banco Central de Chile</i> (Carlomagno y Torres, 2020). La minuta distingue procedimientos "
+          "<b>directos</b> (se proyecta el agregado con su propia ecuación) e <b>indirectos</b> (se proyectan los "
+          "componentes y se agregan). La práctica del Banco es obtener la proyección puntual por el método directo, con "
+          "los rezagos de los componentes y de variables macro como regresores (Hendry y Hubrich), y usar los "
+          "indirectos para los intervalos."),
+        P("Qué se hace en cada serie", "h2"),
+        P("Para cada serie y cada horizonte h se estima una ecuación única (ecuación 1 de la minuta, estrategia c): la "
+          "variación mensual se explica con sus propios rezagos (1 a 5, 12 y 13; un AR de orden 13 con los rezagos 6 a "
+          "11 en cero), dummies estacionales centradas, rezagos de los demás componentes y rezagos de variables "
+          "macroeconómicas. La predicción es <b>directa multi-período</b>: hay un modelo distinto para cada horizonte, "
+          "con todos los rezagos de al menos h meses, de modo que no hace falta proyectar las variables macro. La "
+          "especificación se elige partiendo del modelo general y eliminando lo que no es significativo; los datos "
+          "atípicos se controlan con variables impulso."),
+        P(f"En esta corrida, los modelos seleccionados tienen en promedio {_f(n_reg, 0)} regresores. Por ejemplo, el "
+          f"del IPC a un mes retiene: {ejemplo}.") if sel else Spacer(1, 1),
+        P("Adaptaciones respecto de la minuta", "h2"),
+        P("<b>(i) Series:</b> la minuta usa 54 series de la canasta 2018; aquí se usan los 11 bloques de la partición "
+          "SV/volátiles y los agregados de interés con historia desde 1998 (las clases de la canasta 2023 solo tienen "
+          "datos desde 2018, insuficientes para la ecuación completa). <b>(ii) Macro:</b> 7 de las 11 variables de la "
+          "tabla 2 (Imacec, desempleo, remuneraciones en lugar del CMO, dólar, WTI, Brent y FAO); faltan TPM, Fed Funds, "
+          "precios externos y producción industrial global. <b>(iii) Selección:</b> Autometrics (OxMetrics) no existe en "
+          "Python; se aproxima con eliminación hacia atrás por |t| al 1% y saturación de impulsos simplificada (no se "
+          "implementan SIS ni la predicción robustificada). <b>(iv) Agregación:</b> los 11 bloques se cuadran con las "
+          "proyecciones directas del IPC sin volátiles y del IPC volátiles, y el bloque de combustibles toma el nowcast "
+          "de ENAP; luego se reparten entre las 172 subclases para el Excel."),
+        P("2. Modelo A: bloques à la Carlomagno", "h1"),
+        P("Los 11 bloques de la partición sin volátiles / volátiles (Carlomagno, Fornero y Sansone, 2021). Cada bloque "
+          "tiene cuatro ecuaciones de una sola ecuación, ancladas a la expectativa de inflación a 2 años de la EEE más la "
+          "deriva relativa del bloque: M0 estacional, M1 AR(2), M2 con impulsores macro (dólar, petróleo, FAO, salarios, "
+          "brecha e indexación) y M3 con la corrección de error frente a las tendencias comunes detectadas por pares "
+          "(Carlomagno y Espasa). Se combinan por el inverso de su error fuera de muestra y se proyecta iterando mes a "
+          "mes; la electricidad sigue una regla de indexación semestral. El IPC es la suma ponderada de los bloques."),
+        P("3. Modelo B: subclases", "h1"),
+        P("Una ecuación por cada una de las 172 subclases: variación mensual anclada a expectativas (con la deriva "
+          "relativa reducida a la mitad), estacionalidad, un AR(1) acotado a ±0,8 y, cuando el test lo acepta, la "
+          "corrección de error frente a su bloque. Los agregados son la suma ponderada de las subclases. En el sistema "
+          "también aporta la dinámica relativa con que se reparten los bloques del modelo central entre sus subclases."),
+        tabla(f4, [2.4, 5.2, 5.2, 4.2], "Cuadro 3: Diferencias entre los modelos", texto=True),
+        tabla(f3, [4.6, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0],
+              "Cuadro 4: Error de proyección fuera de muestra (raíz del error cuadrático medio, pp)",
+              f"Evaluación recursiva: en cada mes entre ene-21 y {mes_txt(T - 1)} se reestiman los modelos con la "
+              "información disponible y se proyecta hasta 12 meses; h = horizonte en meses. Menor es mejor."),
+        P("Dónde está cada modelo", "h2"),
+        P("<b>Base_Proyecciones_IPC.xlsx</b> (libro de trabajo) tiene la proyección central (Modelo C) por subclase en "
+          "<i>Proy_mm</i>, y los índices, agregados, incidencias y difusión que se calculan con fórmulas. "
+          "<b>Proyeccion_IPC_completo.xlsx</b> agrega los modelos alternativos (A en <i>Modelo_agregados</i> e "
+          "<i>Incidencias_bloques_A</i>; B en <i>Resultados_Modelo_B</i>), la especificación elegida del C en "
+          "<i>Modelo_C_especificacion</i> y la evaluación (<i>Evaluacion</i>, <i>Test_DM</i>)."),
+    ]
+
+    def pagina(canvas, doc):
+        canvas.saveState()
+        canvas.setStrokeColor(rojo)
+        canvas.setLineWidth(2)
+        canvas.line(2 * cm, letter[1] - 1.4 * cm, letter[0] - 2 * cm, letter[1] - 1.4 * cm)
+        canvas.setFont("Helvetica", 8)
+        canvas.setFillColor(gris)
+        canvas.drawString(2 * cm, 1.3 * cm, f"Modelos de proyección del IPC, {mes} | {autor}")
+        canvas.setFillColor(colors.black)
+        canvas.drawCentredString(letter[0] / 2, 1.3 * cm, str(doc.page))
+        canvas.restoreState()
+
+    doc = SimpleDocTemplate(str(destino), pagesize=letter, leftMargin=2 * cm, rightMargin=2 * cm, topMargin=2.2 * cm,
+                            bottomMargin=2.2 * cm, title="Modelos de proyección del IPC", author=autor)
+    try:
+        doc.build(h, onFirstPage=pagina, onLaterPages=pagina)
+    except PermissionError:
+        log(f"  ⚠️ No pude guardar {destino}: está abierto.")
+        return None
+    log(f"Minuta de modelos: {destino}")
+    return destino
 
 
 def buscar_pandoc():
@@ -2597,13 +3061,14 @@ def construir_reporte(R, destino=None):
     swap1 = base.diario["bei_swap_1a"].dropna().iloc[-1]
     swap1_f = pd.Timestamp(base.diario["bei_swap_1a"].dropna().index[-1]).strftime("%d-%m-%Y")
     oct_ef = R["oct_efectivo"]
-    an = {k: R[f"anual_{k}"] for k in ["A", "B", "AB", "A_sin_nc", "B_sin_nc"]}
+    an = {k: R[f"anual_{k}"] for k in ["A", "B", "AB", "A_sin_nc", "B_sin_nc", "C", "C_sin_nc"]}
     g = lambda k, ag, col: an[k].loc[ag, col] if ag in an[k].index else np.nan
 
     # ---- tablas de evaluación
     def tab_rmse(r):
         filas = []
-        for mod, lab in [("A: Combinado", "**A: bloques, combinado**"), ("A: M3 ECM tc", "A: M3 tendencia común"),
+        for mod, lab in [("C: Carlomagno-Torres", "**C: Carlomagno-Torres (central)**"),
+                         ("A: Combinado", "A: bloques, combinado"), ("A: M3 ECM tc", "A: M3 tendencia común"),
                          ("A: M1 AR est", "A: M1 AR estacional"), ("B: subclases", "B: subclases"),
                          ("Combinación A+B", "Combinación A+B"), ("AR estacional agregado", "AR estacional sobre el IPC"),
                          ("Paseo aleatorio 12m", "Paseo aleatorio (12m constante)"), ("EEE (mediana)", "EEE (mediana)")]:
@@ -2618,7 +3083,7 @@ def construir_reporte(R, destino=None):
     def tab_rmse_ag(r):
         filas = []
         for ag in ["IPC sin volátiles", "IPC volátiles"]:
-            for mod in ["A: Combinado", "A: M3 ECM tc", "B: subclases", "Combinación A+B"]:
+            for mod in ["C: Carlomagno-Torres", "A: Combinado", "A: M3 ECM tc", "B: subclases", "Combinación A+B"]:
                 x = r[(r.agregado == ag) & (r.modelo == mod)].set_index("h")
                 filas.append({"Agregado": ag, "Modelo": mod, "12m h=3": _f(x.rmse_12m[3], 2), "12m h=6": _f(x.rmse_12m[6], 2),
                               "12m h=12": _f(x.rmse_12m[12], 2)})
@@ -2677,15 +3142,16 @@ def construir_reporte(R, destino=None):
     t_esc = _tabla_md(pd.DataFrame(esc))
     comp = []
     for ag in ["IPC", "IPC sin volátiles"]:
-        comp.append({"Indicador": f"{ag} dic-26 (12m)", "Central (Modelo A)": _f(g("A", ag, "dic-26 (12m)")),
-                     "Modelo B": _f(g("B", ag, "dic-26 (12m)")),
+        comp.append({"Indicador": f"{ag} dic-26 (12m)", "Central (Modelo C)": _f(g("C", ag, "dic-26 (12m)")),
+                     "Modelo A": _f(g("A", ag, "dic-26 (12m)")), "Modelo B": _f(g("B", ag, "dic-26 (12m)")),
                      "EEE": _f(eee26 if ag == "IPC" else m["eee_sv_dic26"].dropna().iloc[-1])})
-        comp.append({"Indicador": f"{ag} dic-27 (12m)", "Central (Modelo A)": _f(g("A", ag, "dic-27 (12m)")),
-                     "Modelo B": _f(g("B", ag, "dic-27 (12m)")),
+        comp.append({"Indicador": f"{ag} dic-27 (12m)", "Central (Modelo C)": _f(g("C", ag, "dic-27 (12m)")),
+                     "Modelo A": _f(g("A", ag, "dic-27 (12m)")), "Modelo B": _f(g("B", ag, "dic-27 (12m)")),
                      "EEE": _f(eee27 if ag == "IPC" else m["eee_sv_dic27"].dropna().iloc[-1])})
-    mmA, mmB = R["mm_A"]["IPC"], R["mm_B"]["IPC"]
-    comp.append({"Indicador": f"IPC {mes_txt(T + 1)} (m/m)", "Central (Modelo A)": _f(mmA[T + 1], 2),
-                 "Modelo B": _f(mmB[T + 1], 2), "EEE": _f(m["eee_mm_mes"].dropna().iloc[-1], 2)})
+    mmA, mmB, mmC = R["mm_A"]["IPC"], R["mm_B"]["IPC"], R["mm_C"]["IPC"]
+    comp.append({"Indicador": f"IPC {mes_txt(T + 1)} (m/m)", "Central (Modelo C)": _f(mmC[T + 1], 2),
+                 "Modelo A": _f(mmA[T + 1], 2), "Modelo B": _f(mmB[T + 1], 2),
+                 "EEE": _f(m["eee_mm_mes"].dropna().iloc[-1], 2)})
     t_comp = _tabla_md(pd.DataFrame(comp))
     # nowcast
     bt = R["enap_bt"]
@@ -2700,7 +3166,7 @@ def construir_reporte(R, destino=None):
                             "Diésel m/m": _f(var_.loc[p, "diesel"], 2)})
     t_nc = _tabla_md(pd.DataFrame(nc_rows))
     imp = []
-    for k, lab in [("A", "Central (Modelo A)")]:
+    for k, lab in [("C", "Central (Modelo C)")]:
         for p in pd.period_range(T + 1, ENAP_HASTA, freq="M"):
             imp.append({"Modelo": lab, "Mes": mes_txt(p), "IPC m/m sin nowcast": _f(R[f"mm_{k}_sin_nc"]["IPC"][p], 2),
                         "IPC m/m con nowcast": _f(R[f"mm_{k}"]["IPC"][p], 2)})
@@ -2728,9 +3194,9 @@ def construir_reporte(R, destino=None):
     hoja_excel = [
         ("Perfil_Agregados", "Hoja propia (se copia una vez desde Base_IPC.xlsx): el script no la modifica.", "—"),
         ("Velocidad", "Bienes SV, servicios SV e IPC SV desestacionalizados; velocidad (promedio de 3 meses vs. los 3 anteriores, anualizado) y var. m/m como fórmulas; efectiva y proyectada.", "Valores + fórmulas"),
-        ("Resultados_Modelo_B", "Modelo B (subclases), como referencia: m/m y 12m de los agregados, m/m proyectada por subclase y resumen anual frente a la proyección central.", "Valores"),
+
         ("Resumen_Proyecciones", "Var. mensual y en 12 meses 2025-2027 de las 20 clases del BCCh (formato del Excel automatizado), memo con Modelo B y EEE, y dic/dic y promedios anuales.", "Fórmulas"),
-        ("Proy_mm", "**Supuestos**: variación mensual proyectada por subclase = Modelo A (bloques) con nowcast de combustibles, repartido entre las subclases de cada bloque. Gasolina y diésel enlazados al nowcast.", "Entradas (amarillo)"),
+        ("Proy_mm", "**Supuestos**: variación mensual proyectada por subclase = Modelo C (Carlomagno y Torres, 2020) con nowcast de combustibles, repartido entre las subclases de cada bloque. Gasolina y diésel enlazados al nowcast.", "Entradas (amarillo)"),
         ("Nowcast_ENAP", "Informes de ENAP, escenario de próximos ajustes, ancla CNE, precio diario (SUMIFS) y promedio mensual (AVERAGEIFS).", "Entradas + fórmulas"),
         ("Agregados", "Índices de los agregados (IPC, SV, volátiles, alimentos, energía, SAE…) con SUMPRODUCT sobre subclases.", "Fórmulas"),
         ("Var_mm / Var_12m", "Variaciones mensuales y en 12 meses de los agregados.", "Fórmulas"),
@@ -2766,10 +3232,10 @@ def construir_reporte(R, destino=None):
 | ¿Qué modelo conviene para Chile? | Un **sistema en capas**. Para 0-2 meses, nowcast con alta frecuencia (ENAP/CNE, supermercados) contrastado con la EEE. Para 1-12 meses, el **modelo de bloques à la Carlomagno** (partición SV/volátiles, ecuaciones únicas con tendencias comunes y combinación). Para más de 12 meses, anclaje a expectativas y meta. |
 | ¿Qué evidencia lo respalda? | En 2021-2026, el modelo de bloques le gana al AR sobre el IPC y al paseo aleatorio (Diebold-Mariano, p < 0,05 a 1 mes). Su versión con tendencias comunes (M3) es la mejor en el período de shocks. Desde jul-23, el combinado tiene el menor error a 12 meses ({_f(val(rp, 'A: Combinado', 12, 'rmse_12m'), 2)} pp contra {_f(val(rp, 'Paseo aleatorio 12m', 12, 'rmse_12m'), 2)} pp del paseo aleatorio). |
 | ¿Y el modelo por subclases? | Es peor a 1-3 meses: 172 ecuaciones con ~8 años de datos acumulan ruido. Se usa para repartir la proyección del Modelo A entre las subclases (el detalle del Excel) y como referencia. |
-| **Proyección central** | **Modelo A (bloques) con nowcast de combustibles.** Se lleva a las 172 subclases sin cambiar sus agregados, así que el Excel y este reporte muestran los mismos números. |
-| IPC dic-26 | **{_f(g('A', 'IPC', 'dic-26 (12m)'))}%** (Modelo B, referencia: {_f(g('B', 'IPC', 'dic-26 (12m)'))}%). EEE ({mes_txt(eee26_m)}): {_f(eee26)}%. |
-| IPC dic-27 | **{_f(g('A', 'IPC', 'dic-27 (12m)'))}%** (Modelo B: {_f(g('B', 'IPC', 'dic-27 (12m)'))}%). EEE ({mes_txt(eee27_m)}): {_f(eee27)}%. Swap a 1 año: {_f(swap1, 2)}%. |
-| IPC sin volátiles | Dic-26 **{_f(g('A', 'IPC sin volátiles', 'dic-26 (12m)'))}%**; dic-27 **{_f(g('A', 'IPC sin volátiles', 'dic-27 (12m)'))}%** (Modelo B: {_f(g('B', 'IPC sin volátiles', 'dic-26 (12m)'))}% y {_f(g('B', 'IPC sin volátiles', 'dic-27 (12m)'))}%). |
+| **Proyección central** | **Modelo C: la metodología de la minuta del BCCh (Carlomagno y Torres, 2020)**, con nowcast de combustibles. Ecuaciones únicas por serie, predicción directa por horizonte y proyección directa del IPC SV y volátiles; se lleva a las 172 subclases sin cambiar sus agregados. Los modelos A y B quedan como referencia. |
+| IPC dic-26 | **{_f(g('C', 'IPC', 'dic-26 (12m)'))}%** (A: {_f(g('A', 'IPC', 'dic-26 (12m)'))}%, B: {_f(g('B', 'IPC', 'dic-26 (12m)'))}%). EEE ({mes_txt(eee26_m)}): {_f(eee26)}%. |
+| IPC dic-27 | **{_f(g('C', 'IPC', 'dic-27 (12m)'))}%** (A: {_f(g('A', 'IPC', 'dic-27 (12m)'))}%, B: {_f(g('B', 'IPC', 'dic-27 (12m)'))}%). EEE ({mes_txt(eee27_m)}): {_f(eee27)}%. Swap a 1 año: {_f(swap1, 2)}%. |
+| IPC sin volátiles | Dic-26 **{_f(g('C', 'IPC sin volátiles', 'dic-26 (12m)'))}%**; dic-27 **{_f(g('C', 'IPC sin volátiles', 'dic-27 (12m)'))}%** (A: {_f(g('A', 'IPC sin volátiles', 'dic-26 (12m)'))}% y {_f(g('A', 'IPC sin volátiles', 'dic-27 (12m)'))}%). |
 | Nowcast | Solo **combustibles**: precios de ENAP hasta {mes_txt(ENAP_HASTA)}, con el techo legal de la Ley 21.857 (hasta el 7-abr-2027) y la regla del INE para la parafina. Con la información de septiembre, el nowcast de ENAP acertó la gasolina de octubre (4,4% vs 4,5% del INE). Los precios de supermercados se registran como referencia, pero no entran en la proyección. |
 | Herramientas | `proyeccion_ipc.py`: un solo script que descarga, modela, evalúa y genera el Excel y este reporte. `Base_Proyecciones_IPC.xlsx`: libro con fórmulas donde se editan los supuestos por subclase y por informe de ENAP, y todo se recalcula. |
 
@@ -2936,30 +3402,34 @@ $$\\pi_{{s,t}} - a_{{s,t}} = \\sum_m s_m D_m + \\phi\\,(\\pi_{{s,t-1}} - a_{{s,t
   2021-2026, M3 tuvo un error a 3 meses de {_f(val(rr, 'A: M3 ECM tc', 3, 'rmse_12m'), 2)} pp en la inflación a 12 meses,
   contra {_f(val(rr, 'A: M1 AR est', 3, 'rmse_12m'), 2)} pp del AR puro (M1). Ver §1.3.
 
-### 2.1 Proyección central: Modelo A con nowcast de combustibles
+### 2.1 Proyección central: Modelo C (Carlomagno y Torres, 2020) con nowcast de combustibles
 
-La proyección central es el **Modelo A** (11 bloques, ecuaciones M0-M3 combinadas por su error fuera de muestra) con
-el IPC de {mes_txt(T)} y el **nowcast de combustibles** de {mes_txt(T + 1)} a {mes_txt(ENAP_HASTA)}: gasolina y diésel
-con los informes de ENAP y el techo legal, y parafina con la regla del INE (§2.3). Desde {mes_txt(ENAP_HASTA + 1)}, los
-combustibles vuelven al modelo.
+La proyección central replica, con los datos disponibles, la metodología de la minuta del Banco Central **"Uso de modelos
+econométricos para la proyección de inflación en el Banco Central de Chile"** (Carlomagno y Torres, 2020):
 
-**Paso a subclases (Excel).** Cada mes, la variación de cada bloque se reparte entre sus subclases:
+1. **Ecuación única por serie** (ecuación 1 de la minuta, estrategia c): rezagos propios (1-5, 12 y 13), dummies
+   estacionales centradas, rezagos de los demás componentes (los 11 bloques) y de variables macro (Imacec, desempleo,
+   remuneraciones, dólar, WTI, Brent y FAO).
+2. **Predicción directa multi-período:** un modelo distinto para cada horizonte, con todos los rezagos de al menos h
+   meses; así no hay que proyectar las variables macro.
+3. **Selección de lo general a lo específico** (aproximación de Autometrics, al 1%) y **saturación de impulsos**
+   simplificada para los datos atípicos.
+4. **Proyección directa de los agregados** (Hendry y Hubrich): el IPC SV y el IPC volátiles tienen su propia ecuación con
+   los rezagos de los componentes; los 11 bloques se cuadran con esos directos.
+5. **Nowcast de combustibles** de {mes_txt(T + 1)} a {mes_txt(ENAP_HASTA)} (ENAP y techo legal; parafina con la regla del
+   INE): el bloque de combustibles queda en el nowcast y el objetivo de volátiles se corrige por esa diferencia.
 
-1. se parte de la variación que da el Modelo B a cada subclase, que aporta su dinámica relativa dentro del bloque;
-2. se les suma a todas una misma constante, de modo que el bloque crezca exactamente lo que proyecta el Modelo A;
-3. gasolina, diésel y parafina quedan fijas en su nowcast.
-
-Los agregados que salen de las subclases son idénticos a los del Modelo A (diferencia máxima de
-{_f(R['dif_central_A'], 4)} pp en la inflación a 12 meses). Por eso `Proy_mm`, `Indices` y `Agregados` de `Base_Proyecciones_IPC.xlsx`
-muestran los mismos números que este reporte.
+**Paso a subclases (Excel).** Cada mes, la variación de cada bloque se reparte entre sus subclases con la dinámica
+relativa del Modelo B más una constante por bloque; gasolina, diésel y parafina quedan en su nowcast. Así `Proy_mm`,
+`Indices` y `Agregados` de `Base_Proyecciones_IPC.xlsx` muestran los mismos números que este reporte.
 
 ![]({figs['ipc']})
 
-{tab_anual('A', principales)}
+{tab_anual('C', principales)}
 
 <details><summary>Variación mensual proyectada</summary>
 
-{tab_mm('A', a_mm_cols + ['IPC SAE (INE)'])}
+{tab_mm('C', a_mm_cols + ['IPC SAE (INE)'])}
 
 </details>
 
@@ -2971,7 +3441,7 @@ muestran los mismos números que este reporte.
 
 {t_binc}
 
-**Escenarios por ecuación del Modelo A** (sin combinar):
+**Modelo A (referencia), escenarios por ecuación** (sin combinar):
 
 {t_esc}
 
@@ -2985,19 +3455,19 @@ muestran los mismos números que este reporte.
 
 ![]({figs['difusion']})
 
-### 2.2 Comparación con el Modelo B y con el mercado
+### 2.2 Comparación con los modelos A y B y con el mercado
 
 {t_comp}
 
 **Lectura.**
 
-- **Central contra Modelo B.** Para dic-27, la proyección central da {_f(g('A', 'IPC', 'dic-27 (12m)'))}% y el Modelo B
-  {_f(g('B', 'IPC', 'dic-27 (12m)'))}%. El Modelo A traspasa más el dólar y el petróleo, y la indexación mantiene a los
-  servicios SV más arriba; el B converge más rápido al ancla de expectativas.
-- **Contra el mercado.** La EEE para dic-27 ({_f(eee27)}%) está más cerca del Modelo
-  {'B' if abs(eee27 - g('B', 'IPC', 'dic-27 (12m)')) < abs(eee27 - g('A', 'IPC', 'dic-27 (12m)')) else 'A'}. La compensación
-  swap a 1 año ({_f(swap1, 2)}% al {swap1_f}) se compara con la inflación a 12 meses de {mes_txt(T + 13)}: central
-  {_f(R['a12_A']['IPC'][T + 13])}%, Modelo B {_f(R['a12_B']['IPC'][T + 13])}%.
+- **Central contra los modelos alternativos.** Para dic-27, el Modelo C da {_f(g('C', 'IPC', 'dic-27 (12m)'))}%, el A
+  {_f(g('A', 'IPC', 'dic-27 (12m)'))}% y el B {_f(g('B', 'IPC', 'dic-27 (12m)'))}%. El C no tiene ancla de expectativas: sus
+  proyecciones convergen a la media de la muestra (desde 2005), como advierte la minuta; el A traspasa más el dólar y el
+  petróleo con anclaje a expectativas; el B converge más rápido al ancla.
+- **Contra el mercado.** EEE para dic-27: {_f(eee27)}%. La compensación swap a 1 año ({_f(swap1, 2)}% al {swap1_f}) se
+  compara con la inflación a 12 meses de {mes_txt(T + 13)}: C {_f(R['a12_C']['IPC'][T + 13]) if T + 13 in R['a12_C'].index else '–'}%,
+  A {_f(R['a12_A']['IPC'][T + 13]) if T + 13 in R['a12_A'].index else '–'}%.
 
 ### 2.3 Nowcast de combustibles
 
@@ -3043,7 +3513,8 @@ proyección central.
 ## 3. Propuesta: Excel autocontenido
 
 `proyeccion_ipc/Outputs/Base_Proyecciones_IPC.xlsx`. Tiene las hojas de datos de `Base_IPC.xlsx` (la base de la
-Minuta IPC, que no lleva proyecciones), las de la proyección y `Resultados_Modelo_B`. Contiene todos los datos y las fórmulas, de modo que no depende de
+Minuta IPC, que no lleva proyecciones) y las de la proyección central (Modelo C). Los modelos A y B, y la
+especificación del C, están en `Proyeccion_IPC_completo.xlsx`. Contiene todos los datos y las fórmulas, de modo que no depende de
 archivos externos ni de macros. Al editar un supuesto se recalculan los índices, los agregados, las incidencias, la difusión
 y el resumen.
 
@@ -3055,7 +3526,7 @@ y el resumen.
 Matriz (283 productos, pesos, 0/1 por agregado)
    └─► Subclases: peso = SUMIF ; participación en agregado = SUMIFS / peso
 Nowcast_ENAP: informes + escenario ─► precio diario (SUMIFS) ─► promedio mensual (AVERAGEIFS) ─► % m/m
-   └─► Proy_mm (gasolina y diésel hasta mar-27) ; resto = Modelo A repartido en subclases (editable)
+   └─► Proy_mm (gasolina y diésel hasta mar-27) ; resto = Modelo C repartido en subclases (editable)
 Indices: historia INE │ proyección = índice(t−1) × (1 + Proy_mm/100)
    ├─► Var_mm_subclases ─► Difusion (COUNTIF > 0) vs rango histórico
    └─► Agregados (SUMPRODUCT peso × participación × índice) ─► Var_mm, Var_12m, Incidencias ─► Resumen
@@ -3065,10 +3536,10 @@ Indices: historia INE │ proyección = índice(t−1) × (1 + Proy_mm/100)
 encabezado.
 
 **Verificación:** el libro se recalculó con LibreOffice sin errores de fórmula. Los agregados coinciden con la proyección
-central de Python, y las incidencias suman exactamente la inflación del IPC.
+central de Python (Modelo C), y las incidencias suman exactamente la inflación del IPC.
 
 **Para actualizar:** correr `python proyeccion_ipc.py`. Cada mes pega en `Base_Proyecciones_IPC.xlsx` solo `Velocidad`,
-`Resumen_Proyecciones`, `Proy_mm`, `Nowcast_ENAP`, `Resultados_Modelo_B`, `Supermercados` y `Macro_BDE`, y escribe los
+`Resumen_Proyecciones`, `Proy_mm`, `Nowcast_ENAP`, `Supermercados` y `Macro_BDE`, y escribe los
 meses publicados de `Indices` y `Productos`; el resto son fórmulas que se recalculan solas. Para un escenario propio, editar
 Proy_mm (por ejemplo, un alza de tarifas eléctricas en enero) o las filas de escenario de Nowcast_ENAP.
 
@@ -3272,7 +3743,8 @@ def main():
     fijos = nowcast_fijos_productos(base, ENAP_ESCENARIO_CENTRAL)
     A = ModeloBloques(base).correr(fijos)
     B = ModeloSubclases(base).correr(fijos)
-    R = resultados(base, A, B)
+    C = ModeloC(base).correr()                 # modelo principal (Carlomagno y Torres, 2020)
+    R = resultados(base, A, B, C)
     guardar_csv(R)
     if args.crear_base_ipc:                    # una vez: Base_IPC sin proyecciones, con columnas hasta H_FIN
         construir_excel(R, destino=BASE_IPC_NUEVA, hojas=HOJAS_DATOS, base_ipc=True)
@@ -3290,11 +3762,15 @@ def main():
             "\n".join(f"{n.resolve()};{BASE_PROY.resolve()};{modo}" for n, modo in pegar), encoding="utf-8")
         log(f"Resultados en {LIBRO_NUEVO.parent}; la macro los pega en {BASE_PROY}")
     else:
-        actualizar_libro()
+        actualizar_libro(borrar=SACAR_DE_BASE_PROY)
         if hojas == HOJAS_MENSUALES:
             actualizar_celdas()
         if propias:
             actualizar_libro(propias, BASE_PROY)
+    try:
+        construir_minuta_modelos(R)
+    except Exception as e:  # noqa: BLE001 - la minuta no debe impedir el resto
+        log(f"  ⚠️ No se generó la minuta de modelos ({type(e).__name__}: {e}).")
     if not args.sin_reporte:
         try:
             construir_reporte(R)

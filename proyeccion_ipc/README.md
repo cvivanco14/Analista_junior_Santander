@@ -77,25 +77,32 @@ script (`ENAP_INFORMES`): se agrega una fila por informe semanal.
 
 ## Modelos
 
-**Proyección central = Modelo A con nowcast de combustibles.** Se reparte entre las 172 subclases (variación relativa
-del Modelo B dentro de cada bloque más una constante por bloque, con gasolina, diésel y parafina fijas en su nowcast),
-de modo que los agregados de `Base_Proyecciones_IPC.xlsx` replican exactamente el Modelo A.
+**Proyección central = Modelo C (Carlomagno y Torres, 2020: "Uso de modelos econométricos para la proyección de
+inflación en el Banco Central de Chile") con nowcast de combustibles.** Los modelos A y B quedan como referencia en
+`Outputs/Proyeccion_IPC_completo.xlsx`. La minuta `Outputs/Minuta_Modelos_IPC_<mes>.pdf` (formato Santander, se
+regenera en cada corrida) explica los tres y compara los principales agregados y sus errores fuera de muestra.
 
-- **Modelo A (agregados, central)**: 11 bloques de la partición sin volátiles / volátiles
-  (Carlomagno, Fornero y Sansone), con cuatro ecuaciones por bloque ancladas a las expectativas: estacional, AR, con
-  impulsores macro, y con corrección de error frente a las tendencias comunes detectadas por pares (Carlomagno y
-  Espasa). Se combinan por el error fuera de muestra.
-- **Modelo B (subclases)**: una ecuación por cada una de las 172 subclases, con corrección de error frente a su bloque
-  cuando el test lo acepta. Da la dinámica relativa entre subclases y sirve de referencia.
+- **Modelo C (principal)**: para cada serie (11 bloques y agregados de interés con historia desde 1998) y cada
+  horizonte, una ecuación única con rezagos propios (1-5, 12, 13), estacionalidad, rezagos de los demás componentes y
+  de variables macro (Imacec, desempleo, remuneraciones, dólar, WTI, Brent, FAO); predicción directa (un modelo por
+  horizonte); selección general-a-específico al 1% (aproximación de Autometrics) y saturación de impulsos simplificada.
+  El IPC SV y el IPC volátiles se proyectan directamente (Hendry y Hubrich) y los bloques se cuadran con ellos; el
+  bloque de combustibles toma el nowcast de ENAP. Luego se reparte en las 172 subclases (dinámica relativa del Modelo B
+  más una constante por bloque), así que `Base_Proyecciones_IPC.xlsx` replica exactamente el Modelo C.
+- **Modelo A (referencia)**: 11 bloques de la partición SV/volátiles (Carlomagno, Fornero y Sansone), cuatro ecuaciones
+  por bloque ancladas a expectativas (estacional, AR, impulsores macro y corrección de error de tendencias comunes por
+  pares, Carlomagno y Espasa), combinadas por su error fuera de muestra.
+- **Modelo B (referencia)**: una ecuación por cada una de las 172 subclases, anclada a expectativas, con corrección de
+  error frente a su bloque cuando el test lo acepta.
 - **Nowcast**: precio diario de gasolina y diésel reconstruido con los informes semanales de ENAP (tabla
-  `ENAP_INFORMES` al inicio del script; agregar cada informe nuevo) y el escenario vigente (`ENAP_ESCENARIOS`): techo legal de la Ley 21.857 hasta el 7-abr-2027.
+  `ENAP_INFORMES` al inicio del script; agregar cada informe nuevo) y el escenario vigente (`ENAP_ESCENARIOS`).
 
 ## Hojas de Base_Proyecciones_IPC.xlsx
 
 **Cada mes se pegan solo las hojas con datos y supuestos** (`HOJAS_MENSUALES`): `Velocidad`, `Resumen_Proyecciones`,
 `Proy_mm` (proyección central: Modelo A), `Nowcast_ENAP`, `Resultados_Modelo_B` (Modelo B como referencia: m/m y 12m
 de los agregados, m/m por subclase y resumen anual), `Supermercados` y `Macro_BDE`; y se escriben celda a celda los
-meses publicados de `Indices` y `Productos`. Las demás son fórmulas que se nutren de ellas: `Indices` (proyección =
+meses publicados de `Indices` y `Productos`. Los modelos A y B, y la especificación del C, quedan en `Proyeccion_IPC_completo.xlsx`. Las demás son fórmulas que se nutren de ellas: `Indices` (proyección =
 índice anterior × (1 + `Proy_mm`)), `Productos`, `Agregados`, `Var_mm`, `Var_12m`, `Incidencias`, `Difusion`,
 `Var_mm_subclases`, `Subclases` y `Matriz`. `Proy_mm` tiene las mismas columnas que `Indices` (2018-01 a 2027-12).
 Todas las hojas se pegan solo la primera vez, si el libro no tiene la estructura vigente o con `--rehacer-base`.
