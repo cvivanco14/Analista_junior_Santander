@@ -82,13 +82,17 @@ inflación en el Banco Central de Chile") con nowcast de combustibles.** Los mod
 `Outputs/Proyeccion_IPC_completo.xlsx`. La minuta `Outputs/Minuta_Modelos_IPC_<mes>.pdf` (formato Santander, se
 regenera en cada corrida) explica los tres y compara los principales agregados y sus errores fuera de muestra.
 
-- **Modelo C (principal)**: para cada serie (11 bloques y agregados de interés con historia desde 1998) y cada
-  horizonte, una ecuación única con rezagos propios (1-5, 12, 13), estacionalidad, rezagos de los demás componentes y
-  de variables macro (Imacec, desempleo, remuneraciones, dólar, WTI, Brent, FAO); predicción directa (un modelo por
-  horizonte); selección general-a-específico al 1% (aproximación de Autometrics) y saturación de impulsos simplificada.
-  El IPC SV y el IPC volátiles se proyectan directamente (Hendry y Hubrich) y los bloques se cuadran con ellos; el
-  bloque de combustibles toma el nowcast de ENAP. Luego se reparte en las 172 subclases (dinámica relativa del Modelo B
-  más una constante por bloque), así que `Base_Proyecciones_IPC.xlsx` replica exactamente el Modelo C.
+- **Modelo C (principal)**: las 54 series de la tabla 1 de la minuta llevadas a la canasta 2023 (`COMPONENTES_C` y
+  `AGREGADOS_C` al inicio del script): 34 componentes (cada subclase pertenece a uno: pan y cereales, carnes, lácteos,
+  frutas y verduras, electricidad, combustibles, vestuario, automóvil nuevo, arriendo, salud, educación, etc.), 17
+  agregados (bienes y servicios SAE, alimentos, energía, servicios administrados e indexados, partición SV/volátiles...)
+  y los 3 de interés (IPC, IPC SAE, IPC sin volátiles). Para cada serie y cada horizonte, una ecuación única con rezagos
+  propios (1-5, 12, 13), estacionalidad, rezagos de los demás componentes y de variables macro (Imacec, desempleo,
+  remuneraciones, dólar, WTI, Brent, FAO); predicción directa (un modelo por horizonte); selección
+  general-a-específico al 1% (aproximación de Autometrics) y saturación de impulsos simplificada. Las series que parten
+  en 2018 usan un modelo general más chico. Los componentes se cuadran con las proyecciones directas del IPC SAE y de
+  los alimentos (Hendry y Hubrich; la energía no se cuadra) y cada subclase toma la variación de su componente;
+  gasolina, diésel y parafina quedan en el nowcast. `Base_Proyecciones_IPC.xlsx` replica exactamente el Modelo C.
 - **Modelo A (referencia)**: 11 bloques de la partición SV/volátiles (Carlomagno, Fornero y Sansone), cuatro ecuaciones
   por bloque ancladas a expectativas (estacional, AR, impulsores macro y corrección de error de tendencias comunes por
   pares, Carlomagno y Espasa), combinadas por su error fuera de muestra.
@@ -100,9 +104,19 @@ regenera en cada corrida) explica los tres y compara los principales agregados y
 ## Hojas de Base_Proyecciones_IPC.xlsx
 
 **Cada mes se pegan solo las hojas con datos y supuestos** (`HOJAS_MENSUALES`): `Velocidad`, `Resumen_Proyecciones`,
-`Proy_mm` (proyección central: Modelo A), `Nowcast_ENAP`, `Resultados_Modelo_B` (Modelo B como referencia: m/m y 12m
-de los agregados, m/m por subclase y resumen anual), `Supermercados` y `Macro_BDE`; y se escriben celda a celda los
-meses publicados de `Indices` y `Productos`. Los modelos A y B, y la especificación del C, quedan en `Proyeccion_IPC_completo.xlsx`. Las demás son fórmulas que se nutren de ellas: `Indices` (proyección =
+`Bloques`, `Proy_mm Modelo`, `Proy_mm`, `Nowcast_ENAP`, `Supermercados` y `Macro_BDE`; y se escriben celda a celda los
+meses publicados de `Indices` y `Productos`.
+
+Proyección por subclase en tres hojas (mismas columnas que `Indices`):
+
+- `Bloques`: variación m/m del Modelo C de los 34 componentes (amarillo, editables; meses publicados = efectivo) y,
+  como referencia, la proyección directa de los 17 agregados y los 3 de interés.
+- `Proy_mm Modelo`: cada subclase = su componente en `Bloques` (fórmula). Gasolina y diésel enlazados a
+  `Nowcast_ENAP`; parafina con la regla del INE (verde).
+- `Proy_mm Juicio`: ajustes por subclase en pp de variación m/m (parte en cero). **No se reemplaza** en la
+  actualización mensual: solo se pega si falta o si cambia la estructura de meses.
+- `Proy_mm` = `Proy_mm Modelo` + `Proy_mm Juicio` en los meses proyectados; efectivo en los publicados.
+ Los modelos A y B, y la especificación del C, quedan en `Proyeccion_IPC_completo.xlsx`. Las demás son fórmulas que se nutren de ellas: `Indices` (proyección =
 índice anterior × (1 + `Proy_mm`)), `Productos`, `Agregados`, `Var_mm`, `Var_12m`, `Incidencias`, `Difusion`,
 `Var_mm_subclases`, `Subclases` y `Matriz`. `Proy_mm` tiene las mismas columnas que `Indices` (2018-01 a 2027-12).
 Todas las hojas se pegan solo la primera vez, si el libro no tiene la estructura vigente o con `--rehacer-base`.
@@ -121,7 +135,7 @@ Hojas agregadas al estilo del Excel automatizado:
 
 Libro autocontenido con fórmulas: `Matriz` (283 productos) → `Subclases` (pesos con SUMIF) → `Indices`
 (historia + proyección = índice anterior × (1 + `Proy_mm`)) → `Agregados`, `Var_mm`, `Var_12m`, `Incidencias`,
-`Difusion` y `Resumen`. Las celdas amarillas de `Proy_mm` y `Nowcast_ENAP` son supuestos editables; gasolina y diésel
+`Difusion` y `Resumen`. Las celdas amarillas de `Bloques`, `Proy_mm Juicio` y `Nowcast_ENAP` son supuestos editables; gasolina y diésel
 de nov-dic están enlazados al nowcast. Si hay LibreOffice instalado, el script deja el libro recalculado; Excel lo
 recalcula al abrirlo.
 
