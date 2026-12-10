@@ -1,0 +1,9 @@
+tipo;url;archivo
+BDE;https://si3.bcentral.cl/SieteRestWS/SieteRestWS.ashx?{AUTH}&function=GetSeries&timeseries=F074.IPC.VAR.Z.EP23.C.M&firstdate=2000-01-01;Inputs\BDE\F074.IPC.VAR.Z.EP23.C.M.json
+BDE;https://si3.bcentral.cl/SieteRestWS/SieteRestWS.ashx?{AUTH}&function=GetSeries&timeseries=F073.UFF.PRE.Z.D&firstdate=2000-01-01;Inputs\BDE\F073.UFF.PRE.Z.D.json
+BDE;https://si3.bcentral.cl/SieteRestWS/SieteRestWS.ashx?{AUTH}&function=GetSeries&timeseries=F074.IPC.IND.Z.EP23.C.M&firstdate=2000-01-01;Inputs\BDE\F074.IPC.IND.Z.EP23.C.M.json
+BDE;https://si3.bcentral.cl/SieteRestWS/SieteRestWS.ashx?{AUTH}&function=GetSeries&timeseries=F022.TPM.TIN.D001.NO.Z.D&firstdate=2000-01-01;Inputs\BDE\F022.TPM.TIN.D001.NO.Z.D.json
+BDE;https://si3.bcentral.cl/SieteRestWS/SieteRestWS.ashx?{AUTH}&function=GetSeries&timeseries=F089.TPM.TAS.11.M&firstdate=2000-01-01;Inputs\BDE\F089.TPM.TAS.11.M.json
+BDE;https://si3.bcentral.cl/SieteRestWS/SieteRestWS.ashx?{AUTH}&function=GetSeries&timeseries=F089.TPM.TAS.31.M&firstdate=2000-01-01;Inputs\BDE\F089.TPM.TAS.31.M.json
+BDE;https://si3.bcentral.cl/SieteRestWS/SieteRestWS.ashx?{AUTH}&function=GetSeries&timeseries=F089.TPM.TAS.14.M&firstdate=2000-01-01;Inputs\BDE\F089.TPM.TAS.14.M.json
+BDE;https://si3.bcentral.cl/SieteRestWS/SieteRestWS.ashx?{AUTH}&function=GetSeries&timeseries=F089.TPM.TAS.15.M&firstdate=2000-01-01;Inputs\BDE\F089.TPM.TAS.15.M.json

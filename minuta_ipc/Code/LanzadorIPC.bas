@@ -9,6 +9,7 @@ Option Explicit
 '   ActualizarProyeccionIPC   proyeccion_ipc\Code\proyeccion_ipc.py (modelos y nowcast)
 ' También lo usa remuneraciones\Code\minuta_remuneraciones.py (cortafuego: descarga del INE y pegado en IRL_Base.xlsx)
 ' y chartpack_expectativas\Code\build_chartpack.py (series del BDE y GSCPI; pegado en Chartpack_Expectativas.xlsx).
+' Y inflacion\Code\actualizar_senda_ipc_tpm.py (solo descarga del BDE; el pegado en Senda IPC y TPM.xlsx lo hace Python).
 '
 ' Cada una:
 '   1. Descarga con Excel (MSXML2.XMLHTTP) todo lo que lista <proyecto>\Inputs\descargas_macro.csv (lo escribe el
