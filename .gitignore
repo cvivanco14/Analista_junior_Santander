@@ -248,3 +248,9 @@ remuneraciones/Inputs/*.xlsx
 remuneraciones/Inputs/Figuras/
 remuneraciones/Inputs/respaldo/
 remuneraciones/Outputs/temporal/
+
+# Chartpack de Expectativas: descargas de la macro (cortafuego) y temporales
+chartpack_expectativas/Inputs/BDE/
+chartpack_expectativas/Inputs/GSCPI/
+chartpack_expectativas/Outputs/temporal/
+chartpack_expectativas/Outputs/respaldo/

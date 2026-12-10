@@ -18,16 +18,28 @@ Base de datos Chartpack_Expectativas.xlsx (una hoja por grafico, siempre con ese
     graficos, se actualiza con Excel (xlwings) cuando esta disponible; si no, con openpyxl dejando un
     respaldo en Inputs\respaldo.
 
-Uso (no hay que editar nada):
-    python encuestas_bcch.py     # actualiza Inputs (EEE y EOF)
-    python build_chartpack.py    # genera el chartpack en Outputs
+Uso (no hay que editar nada; lo mas simple es run_chartpack_expectativas.py, en la carpeta Expectativas):
+    python encuestas_bcch.py                # actualiza Inputs (EEE y EOF)
+    python build_chartpack.py               # genera el chartpack en Outputs
+    python build_chartpack.py --via-excel   # cortafuego: Excel (oculto) descarga y corre todo (automatico si
+                                            # Python no tiene internet y existe Lanzador_IPC.xlsm, en Windows)
+
+Cortafuego (como la Minuta IPC y la de Remuneraciones): si Python no tiene internet, el script abre
+Lanzador_IPC.xlsm (macro minuta_ipc\Code\LanzadorIPC.bas, comun a todas las minutas, en
+...\General\10_Bases y Analisis\Local) en un Excel oculto. La macro descarga lo listado en
+Inputs\descargas_macro.csv (series del BDE en Inputs\BDE y el GSCPI en Inputs\GSCPI), vuelve a correr este script
+con --desde-macro (sin red) y pega las hojas en Chartpack_Expectativas.xlsx. La credencial del BDE (token o usuario
+y clave, del Llavero / Administrador de credenciales o de variables de entorno) se le pasa a Excel en memoria.
 """
+import argparse
 import datetime as dt
+import json
 import os
 import re
 import shutil
 import sys
 import unicodedata
+import urllib.parse
 import zipfile
 from pathlib import Path
 
@@ -341,9 +353,209 @@ def escribir_base(hojas, ruta=None):
     return ruta
 
 
-def main(hoy=None):
+# ─────────────────────────────────────────────────────────────────────────────
+# Datos: BDE y GSCPI, con Python o a traves de Excel (cortafuego)
+# ─────────────────────────────────────────────────────────────────────────────
+
+URL_BDE = "https://si3.bcentral.cl/SieteRestWS/SieteRestWS.ashx"
+URL_GSCPI = "https://www.newyorkfed.org/medialibrary/research/interactives/gscpi/downloads/gscpi_data.xlsx"
+BDE_DIR = INPUTS / "BDE"                         # series que descarga la macro (una por archivo JSON)
+GSCPI_ARCHIVO = INPUTS / "GSCPI" / "gscpi_data.xlsx"
+MANIFIESTO = INPUTS / "descargas_macro.csv"      # que descarga la macro de Excel
+TEMPORAL = OUT / "temporal"                      # base que pega la macro y log de la corrida
+NOMBRE_LANZADOR = "Lanzador_IPC.xlsm"
+RUTA_LANZADOR = Path("10_Bases y Analisis") / "Local"
+MODO = ["directo"]                               # "directo", "listar" o "macro" (ver main)
+PEDIDOS = {}                                     # codigo BDE -> fecha desde (para el manifiesto)
+
+
+def _ficticio(nombres, desde):
+    """Datos de relleno para el modo "listar" (solo se anotan las series; no se guarda nada)."""
+    indice = pd.date_range(pd.Timestamp(desde), pd.Timestamp.today(), freq="MS")
+    return pd.DataFrame({n: 50.0 for n in nombres}, index=indice)
+
+
+def bde(codigos, nombres, desde):
+    """Series del BDE: con Python (formato_graficos), o desde los JSON que descargo la macro de Excel."""
+    if MODO[0] == "listar":
+        for c in codigos:
+            PEDIDOS[c] = min(PEDIDOS.get(c, desde), desde)
+        df = _ficticio(nombres, desde)
+    elif MODO[0] == "macro":
+        df = _bde_desde_archivos(codigos, nombres, desde)
+    else:
+        return fg.bde(codigos, nombres=nombres, desde=desde)
+    df.attrs["fuente"] = "Banco Central de Chile"
+    return df
+
+
+def _bde_desde_archivos(codigos, nombres, desde):
+    columnas = []
+    for codigo, nombre in zip(codigos, nombres):
+        ruta = BDE_DIR / f"{codigo}.json"
+        if not ruta.is_file():
+            sys.exit(f"Excel no descargo {codigo} ({ruta}). Revisa la credencial del BDE (token o usuario y clave).")
+        crudo = ruta.read_bytes()
+        try:
+            texto = crudo.decode("utf-8-sig")
+        except UnicodeDecodeError:          # la API del BDE responde en Latin-1
+            texto = crudo.decode("latin-1")
+        datos = json.loads(texto)
+        if datos.get("Codigo", 0) != 0:
+            sys.exit(f"El BDE respondio '{datos.get('Descripcion')}' para {codigo}: revisa el token o el usuario y "
+                     "la clave del BDE.")
+        obs = (datos.get("Series") or {}).get("Obs") or []
+        serie = pd.Series({pd.to_datetime(o["indexDateString"], format="%d-%m-%Y"):
+                           pd.to_numeric(o.get("value"), errors="coerce") for o in obs}, name=nombre, dtype=float)
+        columnas.append(serie[serie.index >= pd.Timestamp(desde)])
+    return pd.concat(columnas, axis=1).sort_index().dropna(how="all")
+
+
+def gscpi(desde, nombre="GSCPI"):
+    """GSCPI de la Fed de Nueva York: con Python (formato_graficos) o desde el archivo que descargo la macro."""
+    if MODO[0] == "directo":
+        return fg.nyfed_gscpi(desde=desde, nombre=nombre)
+    if MODO[0] == "listar":
+        df = _ficticio([nombre], desde)
+    else:
+        if not GSCPI_ARCHIVO.is_file():
+            sys.exit(f"Excel no descargo el GSCPI ({GSCPI_ARCHIVO}).")
+        with open(GSCPI_ARCHIVO, "rb") as f:
+            motor = "xlrd" if f.read(4) == b"\xd0\xcf\x11\xe0" else "openpyxl"   # .xls antiguo o .xlsx
+        crudo = pd.read_excel(GSCPI_ARCHIVO, sheet_name="GSCPI Monthly Data", header=None, engine=motor)
+        crudo = crudo.iloc[:, :2].dropna()
+        fechas = pd.to_datetime(crudo.iloc[:, 0], format="%d-%b-%Y", errors="coerce")
+        df = pd.DataFrame({nombre: pd.to_numeric(crudo.iloc[:, 1], errors="coerce").values},
+                          index=fechas.dt.to_period("M").dt.to_timestamp().values)
+        df = df[df.index.notna()].dropna(how="all").sort_index()
+        df = df[df.index >= pd.Timestamp(desde)]
+    df.attrs["fuente"] = "Reserva Federal de Nueva York"
+    return df
+
+
+def escribir_manifiesto(hoy=None):
+    """Inputs/descargas_macro.csv: corre el chartpack en modo "listar" para anotar las series del BDE que usa."""
+    PEDIDOS.clear()
+    main(hoy, modo="listar")
+    filas = [("BDE", f"{URL_BDE}?{{AUTH}}&function=GetSeries&timeseries={c}&firstdate={d}", f"Inputs\\BDE\\{c}.json")
+             for c, d in sorted(PEDIDOS.items())]
+    filas.append(("ARCHIVO", URL_GSCPI, "Inputs\\GSCPI\\gscpi_data.xlsx"))
+    MANIFIESTO.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(filas, columns=["tipo", "url", "archivo"]).to_csv(MANIFIESTO, index=False, sep=";", encoding="utf-8")
+    return len(filas)
+
+
+def hay_internet():
+    """Python puede llegar a la API del BDE?"""
+    import requests
+    try:
+        requests.get(URL_BDE, timeout=20)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def buscar_lanzador():
+    """Lanzador_IPC.xlsm (comun a todas las minutas; va en ...\\General\\10_Bases y Analisis\\Local): en la carpeta
+    del chartpack o en cualquiera de sus carpetas superiores, en una carpeta hermana o, si no, en esa ruta dentro de
+    la carpeta sincronizada de OneDrive/SharePoint (Santander Office 365)."""
+    for c in (BASE, *BASE.parents):
+        if (c / NOMBRE_LANZADOR).is_file():
+            return c / NOMBRE_LANZADOR
+    hermano = next(iter(sorted(BASE.parent.glob(f"*/{NOMBRE_LANZADOR}"))), None)
+    if hermano is not None:
+        return hermano
+    for raiz in _raices_sincronizadas():
+        for c in (raiz / BIBLIOTECA / RUTA_LANZADOR, raiz / "General" / RUTA_LANZADOR, raiz / RUTA_LANZADOR):
+            if (c / NOMBRE_LANZADOR).is_file():
+                return c / NOMBRE_LANZADOR
+    return None
+
+
+def usar_excel(forzar=False):
+    """Correr a traves de Excel? Si se pide (--via-excel) o si Python no tiene internet y hay lanzador (Windows)."""
+    if forzar:
+        return True
+    if sys.platform != "win32" or buscar_lanzador() is None:
+        return False
+    if hay_internet():
+        return False
+    print("Python no tiene acceso a internet (cortafuego): se descarga a traves de Excel.")
+    return True
+
+
+def _credencial_bde():
+    """"token=..." o "user=...&pass=..." (codificado para la URL) para la macro; se le pasa en memoria."""
+    candidatos = getattr(fg, "_candidatos", lambda nombre: [])
+    q = lambda v: urllib.parse.quote(v, safe="")  # noqa: E731
+    token = candidatos("BDE_TOKEN")
+    if token:
+        return "token=" + q(token[0][1])
+    usuario, clave = candidatos("BDE_USER"), candidatos("BDE_PASS")
+    if usuario and clave:
+        return f"user={q(usuario[0][1])}&pass={q(clave[0][1])}"
+    return ""
+
+
+def correr_via_excel():
+    """Abre el lanzador en un Excel oculto y corre EjecutarDesdePython: Excel descarga, llama a este script con
+    --desde-macro y pega en Chartpack_Expectativas.xlsx. Requiere Windows, Excel y pywin32 (viene con Anaconda)."""
+    lanz = buscar_lanzador()
+    if lanz is None:
+        sys.exit(f"No encuentro {NOMBRE_LANZADOR}. Debe estar en ...\\General\\10_Bases y Analisis\\Local (comun a "
+                 "todas las minutas). Si no existe: libro en blanco, importa minuta_ipc\\Code\\LanzadorIPC.bas "
+                 f"(Alt+F11 > Archivo > Importar) y guardalo ahi como {NOMBRE_LANZADOR}.")
+    try:
+        import win32com.client
+    except ImportError:
+        sys.exit("Falta pywin32 para manejar Excel desde Python (viene con Anaconda): pip install pywin32")
+    n = escribir_manifiesto()
+    print(f"Excel (oculto) con {lanz.name}: {n} descargas, {Path(__file__).name} y pegado en "
+          f"{BASE_EXCEL}; tarda unos minutos...")
+    xl = win32com.client.DispatchEx("Excel.Application")
+    xl.Visible = False
+    xl.DisplayAlerts = False
+    wb, res = None, ""
+    try:
+        wb = xl.Workbooks.Open(str(lanz), 0, True)            # sin actualizar vinculos, solo lectura
+        try:
+            res = xl.Run(f"'{lanz.name}'!EjecutarDesdePython", str(BASE), sys.executable, Path(__file__).name, "",
+                         _credencial_bde()) or ""
+        except Exception as e:  # noqa: BLE001 - lanzador con una macro anterior (sin argumento de credencial)
+            sys.exit(f"La macro de {lanz.name} no acepta la credencial del BDE ({str(e)[:80]}). Actualizala: "
+                     "Alt+F11, quita el modulo LanzadorIPC, importa minuta_ipc\\Code\\LanzadorIPC.bas y guarda.")
+    finally:
+        if wb is not None:
+            wb.Close(False)
+        xl.Quit()
+    for linea in str(res).replace("\r", "").split("\n"):
+        if linea.strip():
+            print(f"  {linea}")
+    print(f"Detalle de la corrida de Python en {TEMPORAL / 'log_macro.txt'}")
+    if "Actualización terminada" not in str(res):
+        sys.exit("La actualizacion a traves de Excel no termino bien (ver mensajes arriba).")
+
+
+def dejar_para_la_macro(hojas):
+    """Con --desde-macro (Excel corriendo la macro) no se abre Chartpack_Expectativas.xlsx: las hojas van a
+    Outputs/temporal/Chartpack_Expectativas_nuevo.xlsx y Outputs/temporal/pegar.txt le dice a la macro que las pegue
+    en la base (cada hoja desde A1; lo demas del libro no se toca)."""
+    nuevo = TEMPORAL / "Chartpack_Expectativas_nuevo.xlsx"
+    TEMPORAL.mkdir(parents=True, exist_ok=True)
+    if nuevo.exists():
+        nuevo.unlink()
+    escribir_base(hojas, nuevo)
+    destino = carpeta_base() / BASE_EXCEL
+    (TEMPORAL / "pegar.txt").write_text(f"{nuevo.resolve()};{destino.resolve()};hojas", encoding="utf-8")
+    return nuevo
+
+
+def main(hoy=None, modo="directo"):
+    """modo: "directo" (descarga con Python), "listar" (solo anota las series que usa, para la macro de Excel) o
+    "macro" (lee lo que descargo Excel; la macro pega la base en Chartpack_Expectativas.xlsx)."""
     hoy = pd.Timestamp(hoy or dt.date.today())
     a0, a1 = hoy.year, hoy.year + 1
+    MODO[0] = modo
     OUT.mkdir(exist_ok=True)
 
     prs = fg.nueva_presentacion()
@@ -355,9 +567,9 @@ def main(hoy=None):
 
     # --- IMCE: precios y costos esperados por sector
     sectores = ["Comercio", "Construcción", "Industria"]
-    precios = fg.bde(["G089.IME.IND.A14.M", "G089.IME.IND.A34.M", "G089.IME.IND.A27.M"],
+    precios = bde(["G089.IME.IND.A14.M", "G089.IME.IND.A34.M", "G089.IME.IND.A27.M"],
                         nombres=sectores, desde="2018-01-01")
-    costos = fg.bde(["G089.IME.IND.A15.M", "G089.IME.IND.A35.M", "G089.IME.IND.A29.M"],
+    costos = bde(["G089.IME.IND.A15.M", "G089.IME.IND.A35.M", "G089.IME.IND.A29.M"],
                        nombres=sectores, desde="2018-01-01")
     lam = lamina(prs, "IMCE")
     for x, df, tit, hoja in [(DOS[0], precios, "IMCE: Indicador de Precios", "IMCE precios"),
@@ -366,9 +578,9 @@ def main(hoy=None):
                  y_paso=10, linea_ref=50, meses_entre_etiquetas=12)
 
     # --- Expectativas de inflacion EEE y EOF
-    eee = fg.bde(["F089.IPC.V12.14.M", "F089.IPC.V12.15.M"], nombres=["EEE 1 año", "EEE 2 años"],
+    eee = bde(["F089.IPC.V12.14.M", "F089.IPC.V12.15.M"], nombres=["EEE 1 año", "EEE 2 años"],
                     desde="2015-01-01")
-    eof = fg.bde(["F089.EOF.VII.12MS.D", "F089.EOF.VII.S12M.D"], nombres=["EOF 1 año", "EOF 2 años"],
+    eof = bde(["F089.EOF.VII.12MS.D", "F089.EOF.VII.S12M.D"], nombres=["EOF 1 año", "EOF 2 años"],
                     desde="2015-01-01")
     lam = lamina(prs, "Expectativas de Inflación")
     graficar(lam, eee, DOS[0], ANCHO_DOS, "EEE inflacion", titulo="Mediana EEE 1 y 2 años",
@@ -406,9 +618,9 @@ def main(hoy=None):
                       "que cerraron en cada mes (nov-21 sin encuesta).")
 
     # --- Compensacion inflacionaria (swaps promedio camara)
-    comp = fg.bde(["F022.SWSP.TAS.AN01.Z.Z.D", "F022.SWSP.TAS.AN02.Z.Z.D"],
+    comp = bde(["F022.SWSP.TAS.AN01.Z.Z.D", "F022.SWSP.TAS.AN02.Z.Z.D"],
                      nombres=["1 año", "2 años"], desde="2022-01-01")
-    c11 = fg.bde(["F022.SWFW.TAS.E1X1.Z.Z.D"], nombres=["Swap 1 en 1"], desde="2022-01-01")
+    c11 = bde(["F022.SWFW.TAS.E1X1.Z.Z.D"], nombres=["Swap 1 en 1"], desde="2022-01-01")
     lam = lamina(prs, "Compensación Inflacionaria")
     graficar(lam, comp, DOS[0], ANCHO_DOS, "Compensaciones", titulo="Compensaciones inflacionarias",
              unidad="(Var. anual, %)", posicion_unidad="arriba", y_min=0, y_paso=2,
@@ -421,12 +633,12 @@ def main(hoy=None):
     ini = "2021-11-01"
     costos_edep = ["Costos laborales", "Precios de insumos", "Costo de maquinarias o tecnología",
                    "Costos fijos"]
-    edep_c = fg.bde([f"F089.EDEP.IND.88{k}.M" for k in ["CL", "PI", "CMT", "CF"]],
+    edep_c = bde([f"F089.EDEP.IND.88{k}.M" for k in ["CL", "PI", "CMT", "CF"]],
                        nombres=costos_edep, desde=ini)
-    edep_i = fg.bde([f"F089.EDEP.IND.84IF{k}.M" for k in ["NV", "PD", "MG", "DI", "C"]],
+    edep_i = bde([f"F089.EDEP.IND.84IF{k}.M" for k in ["NV", "PD", "MG", "DI", "C"]],
                        nombres=["Niveles de venta", "Precio del dólar", "Márgenes de ganancias",
                                 "Disponibilidad de insumos", "Costos"], desde=ini)
-    edep_p = fg.bde([f"F089.EDEP.IND.90{k}.M" for k in ["CL", "PI", "CMT", "CF"]],
+    edep_p = bde([f"F089.EDEP.IND.90{k}.M" for k in ["CL", "PI", "CMT", "CF"]],
                        nombres=costos_edep, desde=ini)
     lam = lamina(prs, "EDEP")
     comun = dict(unidad="(Índice de difusión)", linea_ref=50, meses_entre_etiquetas=12, tam=TAM_TRES)
@@ -440,20 +652,20 @@ def main(hoy=None):
              nota="Próximos 3 meses; datos de trimestre móvil.", **comun)
 
     # --- EDEP expectativas de inflacion y costos de transporte
-    edep_inf = fg.bde(["F089.EDEP.POR.91EI12.M", "F089.EDEP.POR.91EI24.M"],
+    edep_inf = bde(["F089.EDEP.POR.91EI12.M", "F089.EDEP.POR.91EI24.M"],
                          nombres=["EDEP a 1 año", "EDEP a 2 años"], desde=ini)
-    gscpi = fg.nyfed_gscpi(desde="1998-01-01", nombre="GSCPI")
+    transporte = gscpi(desde="1998-01-01", nombre="GSCPI")
     lam = lamina(prs, "IMCE, EDEP y Costos de transporte")
     graficar(lam, edep_inf, DOS[0], ANCHO_DOS, "EDEP inflacion", titulo="EDEP: Expectativas de Inflación",
              unidad="(Var. anual, %)", y_min=0, y_paso=2, meses_entre_etiquetas=12,
              nota="Mediana de inflación esperada por las empresas, 1 a 12 y 13 a 24 meses.")
-    graficar(lam, gscpi, DOS[1], ANCHO_DOS, "GSCPI", fuente=gscpi.attrs["fuente"],
+    graficar(lam, transporte, DOS[1], ANCHO_DOS, "GSCPI", fuente=transporte.attrs["fuente"],
              titulo="Costos de transporte", unidad="(Desv. estándar del promedio)",
              posicion_unidad="arriba", y_paso=1, meses_entre_etiquetas=36, formato_fecha="yyyy",
              nota="Global Supply Chain Pressure Index (GSCPI).")
 
     # --- Tipo de cambio nominal y multilateral
-    tc = fg.bde(["F073.TCO.PRE.Z.D", "F073.TCM.IND.199502.D"], nombres=["TCN", "TCM (der.)"],
+    tc = bde(["F073.TCO.PRE.Z.D", "F073.TCM.IND.199502.D"], nombres=["TCN", "TCM (der.)"],
                    desde="2018-01-01")
     lam = lamina(prs, "TCN TCM")
     graficar(lam, tc, DOS[0], ANCHO_UNO, "TCN TCM",
@@ -465,9 +677,9 @@ def main(hoy=None):
 
     # --- Tasas swap promedio camara
     ini8 = f"{a0 - 1}-01-01"
-    spc_clp = fg.bde(["F022.SPC.TPR.D360.NO.Z.D", "F022.SPC.TIN.AN02.NO.Z.D"],
+    spc_clp = bde(["F022.SPC.TPR.D360.NO.Z.D", "F022.SPC.TIN.AN02.NO.Z.D"],
                         nombres=["SPC pesos 1 año", "SPC pesos 2 años"], desde=ini8)
-    spc_uf = fg.bde(["F022.SPC.TIN.AN01.UF.Z.D", "F022.SPC.TIN.AN02.UF.Z.D"],
+    spc_uf = bde(["F022.SPC.TIN.AN01.UF.Z.D", "F022.SPC.TIN.AN02.UF.Z.D"],
                        nombres=["SPC UF 1 año", "SPC UF 2 años"], desde=ini8)
     lam = lamina(prs, "Tasas SPC")
     graficar(lam, spc_clp, DOS[0], ANCHO_DOS, "SPC pesos", titulo="SPC pesos: 1 y 2 años",
@@ -482,13 +694,13 @@ def main(hoy=None):
     for x, (cod, tit, paso) in zip(TRES, [("PIB", "Expectativas de PIB", 0.5),
                                           ("CHOG", "Expectativas de Consumo hogares", 0.5),
                                           ("FBKF", "Expectativas de FBCF", 1)]):
-        df = fg.bde([f"F089.{cod}.V12.{a0}.M", f"F089.{cod}.V12.{a1}.M"],
+        df = bde([f"F089.{cod}.V12.{a0}.M", f"F089.{cod}.V12.{a1}.M"],
                        nombres=[str(a0), str(a1)], desde=ini9)
         graficar(lam, df, x, ANCHO_TRES, f"EEE {cod}", titulo=tit, unidad="(Var. anual, %)", y_paso=paso,
                  meses_entre_etiquetas=6, tam=TAM_TRES, nota="Mediana de la EEE para cada año calendario.")
 
     # --- IPEC: percepcion de la economia y expectativas de consumo (GfK Adimark, en la BDE)
-    ipec = fg.bde(["F089.IPE.IND.75M2.M", "F089.IPE.IND.74M2.M", "F089.IPE.IND.72M2.M", "F089.IPE.IND.70M2.M"],
+    ipec = bde(["F089.IPE.IND.75M2.M", "F089.IPE.IND.74M2.M", "F089.IPE.IND.72M2.M", "F089.IPE.IND.70M2.M"],
                   nombres=["Índice de percepción de la economía",
                            "Expectativas de consumo de artículos para el hogar",
                            "Situación económica del país a 12 meses", "Situación económica personal actual"],
@@ -505,10 +717,10 @@ def main(hoy=None):
              y_max=80, **comun)
 
     # --- IMCE expectativas de inversion vs Imacec no minero
-    imce = fg.bde(["G089.IME.IND.A17.M", "G089.IME.IND.A2B.M"],
+    imce = bde(["G089.IME.IND.A17.M", "G089.IME.IND.A2B.M"],
                      nombres=["IMCE Comercio", "IMCE Industria"], desde="2010-01-01")
     imce_inv, nota_imce = fg.promedio(imce, "IMCE expectativas de inversión (der.)")
-    imacec = fg.bde(["F032.IMC.IND.Z.Z.EP18.N03.Z.0.M"], nombres=["Imacec No Minero"],
+    imacec = bde(["F032.IMC.IND.Z.Z.EP18.N03.Z.0.M"], nombres=["Imacec No Minero"],
                        desde="2008-01-01")
     imacec, nota_mm = fg.media_movil(imacec, 3, "meses")
     imacec, nota_va = fg.var_anual(imacec, 12)
@@ -523,6 +735,8 @@ def main(hoy=None):
              nota=f"Imacec no minero: {nota_mm.lower()} {nota_va} {nota_imce}")
 
     # --- guardar
+    if modo == "listar":
+        return
     nombre = f"{hoy:%Y%m%d}_Chartpack_Expectativas"
     pptx = OUT / f"{nombre}.pptx"
     try:
@@ -530,11 +744,25 @@ def main(hoy=None):
     except PermissionError:
         sys.exit(f"No pude guardar {pptx}: está abierto en PowerPoint. Ciérralo y vuelve a correr.")
     print(pptx)
-    print(f"Base: {escribir_base(DATOS)}")
+    if modo == "macro":   # Excel esta corriendo la macro: ella pega las hojas en Chartpack_Expectativas.xlsx
+        print(f"Base: {dejar_para_la_macro(DATOS)} (la macro la pega en {carpeta_base() / BASE_EXCEL})")
+    else:
+        print(f"Base: {escribir_base(DATOS)}")
     pdf = fg.exportar_pdf(pptx)
     if pdf:
         print(pdf)
 
 
 if __name__ == "__main__":
-    main()
+    ap = argparse.ArgumentParser(description="Chartpack de Expectativas.")
+    ap.add_argument("--via-excel", action="store_true",
+                    help="cortafuego: Excel (oculto) descarga y corre todo (automatico si Python no tiene internet "
+                         "y existe Lanzador_IPC.xlsm)")
+    ap.add_argument("--desde-macro", action="store_true", help=argparse.SUPPRESS)   # lo usa la macro de Excel
+    args = ap.parse_args()
+    if args.desde_macro:
+        main(modo="macro")
+    elif usar_excel(args.via_excel):
+        correr_via_excel()
+    else:
+        main()

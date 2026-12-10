@@ -42,6 +42,25 @@ primero `encuestas_bcch.py` y después `build_chartpack.py`. Con `SIN_DESCARGA_E
 descarga planillas EEE/EOF. Si las encuestas fallan, el chartpack se arma igual con los Excel que ya
 hay en `Inputs`.
 
+### Si el cortafuego bloquea a Python (descarga vía Excel)
+
+Igual que en la Minuta IPC: si Python no tiene internet y existe `Lanzador_IPC.xlsm`, `build_chartpack.py`
+descarga las series a través de Excel. El lanzador se busca en la carpeta del proyecto y sus carpetas
+superiores, en carpetas hermanas y en `General\10_Bases y Analisis\Local` dentro de la carpeta
+sincronizada de OneDrive. Con `VIA_EXCEL = True` en el lanzador (o `python build_chartpack.py --via-excel`)
+se fuerza ese camino.
+
+1. Python escribe `Inputs/descargas_macro.csv` con las 47 series del BDE y el GSCPI de la Fed de Nueva York.
+2. La macro de `Lanzador_IPC.xlsm` (módulo `minuta_ipc/Code/LanzadorIPC.bas`) las baja a `Inputs/BDE/` e
+   `Inputs/GSCPI/`, usando el API token del BDE (`BDE_TOKEN` o `BCCH_API_token`) o, si no hay, usuario y clave.
+3. La macro corre `build_chartpack.py --desde-macro`, que arma el PPTX/PDF con esos archivos y deja la base
+   nueva en `Outputs/temporal/`; la macro la pega en `Chartpack_Expectativas.xlsx` (solo las hojas del
+   chartpack; el resto del libro no se toca).
+
+Si el `Lanzador_IPC.xlsm` es anterior a esta versión, hay que reimportar el módulo `LanzadorIPC.bas`
+(Alt+F11 → quitar el módulo antiguo → Archivo › Importar → guardar). Las planillas de la EEE y la EOF no
+pueden bajarse vía Excel (el sitio del Banco Central solo se las entrega a un navegador).
+
 También se pueden correr por separado:
 
 ```bash

@@ -7,7 +7,8 @@ Option Explicit
 ' Macros (botones):
 '   ActualizarMinutaIPC       minuta_ipc\Code\minuta_ipc.py         (datos del INE del día 8 y la minuta)
 '   ActualizarProyeccionIPC   proyeccion_ipc\Code\proyeccion_ipc.py (modelos y nowcast)
-' También lo usa remuneraciones\Code\minuta_remuneraciones.py (cortafuego: descarga del INE y pegado en IRL_Base.xlsx).
+' También lo usa remuneraciones\Code\minuta_remuneraciones.py (cortafuego: descarga del INE y pegado en IRL_Base.xlsx)
+' y chartpack_expectativas\Code\build_chartpack.py (series del BDE y GSCPI; pegado en Chartpack_Expectativas.xlsx).
 '
 ' Cada una:
 '   1. Descarga con Excel (MSXML2.XMLHTTP) todo lo que lista <proyecto>\Inputs\descargas_macro.csv (lo escribe el
@@ -27,6 +28,8 @@ Option Explicit
 '
 ' Variables de entorno (opcionales):
 '   BCCH_USER / BCCH_PASS   usuario y clave de la API de la BDE (series macro de la proyección).
+'   BDE_TOKEN               API token de la BDE (URLs con {AUTH}; si no está, usuario y clave). Desde Python
+'                           (EjecutarDesdePython) la credencial también puede llegar como argumento, sin guardarla.
 '   PYTHON_IPC              ruta de python.exe si no está en las ubicaciones habituales de Anaconda.
 ' =====================================================================================================
 
@@ -36,6 +39,7 @@ Private Const PEGAR As String = "Outputs\temporal\pegar.txt"
 Private Const TITULO As String = "Lanzador IPC"
 
 Private mSilencioso As Boolean, mMensajes As String, mPython As String, mMensajeDestino As String, mPaso As String
+Private mAuthBDE As String   ' "token=..." o "user=...&pass=..." (codificado), entregado por Python
 
 Public Sub ActualizarMinutaIPC()
     Actualizar "minuta_ipc", "minuta_ipc.py", "", ""
@@ -47,10 +51,12 @@ End Sub
 
 ' La llama Python (--via-excel): sin ventanas ni preguntas; devuelve los mensajes.
 Public Function EjecutarDesdePython(ByVal carpeta As String, ByVal python As String, ByVal script As String, _
-                                    Optional ByVal argumentos As String = "") As String
+                                    Optional ByVal argumentos As String = "", _
+                                    Optional ByVal credencialesBDE As String = "") As String
     mSilencioso = True
     mMensajes = ""
     mPython = python
+    mAuthBDE = credencialesBDE
     On Error GoTo Fallo
     Actualizar "", script, carpeta, argumentos
     EjecutarDesdePython = mMensajes
@@ -60,6 +66,7 @@ Fallo:
 Fin:
     mSilencioso = False
     mPython = ""
+    mAuthBDE = ""
 End Function
 
 Private Sub Actualizar(ByVal proyecto As String, ByVal script As String, ByVal carpeta As String, _
@@ -126,6 +133,7 @@ Private Function DescargarTodo(ByVal carpeta As String) As String
     Dim url As String, destino As String, tipo As String, fecha As String
     Dim usuario As String, clave As String
     Dim nIne As Long, okIne As Long, nBde As Long, okBde As Long, nSup As Long, okSup As Long
+    Dim nArc As Long, okArc As Long, auth As String
     Dim tiendaCaida As String, tienda As String, archivo As String
 
     If Len(Dir(carpeta & "\" & MANIFIESTO)) = 0 Then
@@ -138,6 +146,11 @@ Private Function DescargarTodo(ByVal carpeta As String) As String
     fecha = Format(Date, "yyyy-mm-dd")
     usuario = Environ("BCCH_USER")
     clave = Environ("BCCH_PASS")
+    ' credencial para URLs con {AUTH}: la que entrega Python; si no, BDE_TOKEN; si no, usuario y clave
+    auth = mAuthBDE
+    If auth = "" And Environ("BDE_TOKEN") <> "" Then auth = "token=" & CodificarURL(Environ("BDE_TOKEN"))
+    If auth = "" And Environ("BCCH_API_token") <> "" Then auth = "token=" & CodificarURL(Environ("BCCH_API_token"))
+    If auth = "" And usuario <> "" And clave <> "" Then auth = "user=" & CodificarURL(usuario) & "&pass=" & CodificarURL(clave)
 
     For i = 1 To UBound(lineas)                     ' la línea 0 es el encabezado
         If Trim(lineas(i)) <> "" Then total = total + 1
@@ -160,10 +173,17 @@ Private Function DescargarTodo(ByVal carpeta As String) As String
                 If Descargar(url, destino, True) Then okIne = okIne + 1
             Case "BDE"
                 nBde = nBde + 1
-                If usuario <> "" And clave <> "" Then
+                If InStr(url, "{AUTH}") > 0 Then
+                    If auth <> "" Then
+                        If Descargar(Replace(url, "{AUTH}", auth), destino, False) Then okBde = okBde + 1
+                    End If
+                ElseIf usuario <> "" And clave <> "" Then
                     url = Replace(Replace(url, "{USER}", CodificarURL(usuario)), "{PASS}", CodificarURL(clave))
                     If Descargar(url, destino, False) Then okBde = okBde + 1
                 End If
+            Case "ARCHIVO"                              ' cualquier archivo (sin revisar que sea un .xlsx)
+                nArc = nArc + 1
+                If Descargar(url, destino, False) Then okArc = okArc + 1
             Case "SUPER"
                 nSup = nSup + 1
                 archivo = Mid(destino, InStrRev(destino, "\") + 1)
@@ -185,12 +205,13 @@ Siguiente:
                         "Revisa la conexión o abre en el navegador:" & vbCrLf & UrlDeTipo(lineas, "INE")
         Exit Function
     End If
-    DescargarTodo = "INE: " & okIne & " de " & nIne & " archivos."
+    If nIne > 0 Then DescargarTodo = "INE: " & okIne & " de " & nIne & " archivos."
     If nBde > 0 Then
-        DescargarTodo = DescargarTodo & vbCrLf & IIf(usuario = "" Or clave = "", _
-                        "BDE: sin BCCH_USER / BCCH_PASS, se usan las series anteriores.", _
+        DescargarTodo = DescargarTodo & vbCrLf & IIf(okBde = 0 And auth = "" And (usuario = "" Or clave = ""), _
+                        "BDE: sin credenciales (BDE_TOKEN o BCCH_USER / BCCH_PASS), se usan las series anteriores.", _
                         "BDE: " & okBde & " de " & nBde & " series.")
     End If
+    If nArc > 0 Then DescargarTodo = DescargarTodo & vbCrLf & "Otros archivos: " & okArc & " de " & nArc & "."
     If nSup > 0 Then DescargarTodo = DescargarTodo & vbCrLf & "Supermercados: " & okSup & " de " & nSup & " páginas."
 End Function
 
@@ -278,7 +299,8 @@ Private Function PegarSegunInstrucciones(ByVal carpeta As String) As String
                 PegarSegunInstrucciones = "ERROR:" & mMensajeDestino & vbCrLf & "Los resultados quedaron en " & campos(0)
                 Exit Function
             End If
-            If LCase(destino.Name) <> "base_ipc.xlsx" And LCase(destino.Name) <> "irl_base.xlsx" Then   ' Base_IPC e IRL_Base (minutas) sin respaldo
+            If LCase(destino.Name) <> "base_ipc.xlsx" And LCase(destino.Name) <> "irl_base.xlsx" And _
+               LCase(destino.Name) <> "chartpack_expectativas.xlsx" Then   ' bases de las minutas y del chartpack sin respaldo
                 mPaso = "respaldo de " & destino.Name
                 RespaldarLibro destino, Padre(campos(1))
             End If
