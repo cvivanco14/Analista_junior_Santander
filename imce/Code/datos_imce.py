@@ -469,6 +469,11 @@ class _LibroExcel:
     def escribir(self, nombre, fila, col, filas, formulas=False):
         if not filas:
             return
+        if len({len(f) for f in filas}) > 1:   # filas de distinto largo (ej. Léeme): xlwings las rechaza juntas
+            for i, f in enumerate(filas):
+                if f:
+                    self.escribir(nombre, fila + i, col, [list(f)], formulas)
+            return
         hoja = self._hoja(nombre)
         rango = hoja.range((fila, col)).resize(len(filas), len(filas[0]))
         if nombre not in HOJAS_DEL_SCRIPT and fila > FILA_DATOS:
