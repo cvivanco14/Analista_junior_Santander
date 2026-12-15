@@ -7,8 +7,10 @@ Option Explicit
 ' Macros (botones):
 '   ActualizarMinutaIPC       minuta_ipc\Code\minuta_ipc.py         (datos del INE del día 8 y la minuta)
 '   ActualizarProyeccionIPC   proyeccion_ipc\Code\proyeccion_ipc.py (modelos y nowcast)
+'   ActualizarMinutaENE       ene\Code\minuta_ene.py                (Encuesta Nacional de Empleo, INE)
 ' También lo usa remuneraciones\Code\minuta_remuneraciones.py (cortafuego: descarga del INE y pegado en IRL_Base.xlsx)
 ' y chartpack_expectativas\Code\build_chartpack.py (series del BDE y GSCPI; pegado en Chartpack_Expectativas.xlsx).
+' Y ene\Code\minuta_ene.py (Minuta ENE: descarga del INE y pegado en Base_ENE.xlsx; macro ActualizarMinutaENE).
 ' Y inflacion\Code\actualizar_senda_ipc_tpm.py (solo descarga del BDE; el pegado en Senda IPC y TPM.xlsx lo hace Python).
 '
 ' Cada una:
@@ -48,6 +50,10 @@ End Sub
 
 Public Sub ActualizarProyeccionIPC()
     Actualizar "proyeccion_ipc", "proyeccion_ipc.py", "", ""
+End Sub
+
+Public Sub ActualizarMinutaENE()
+    Actualizar "ene", "minuta_ene.py", "", ""
 End Sub
 
 ' La llama Python (--via-excel): sin ventanas ni preguntas; devuelve los mensajes.
@@ -301,7 +307,7 @@ Private Function PegarSegunInstrucciones(ByVal carpeta As String) As String
                 Exit Function
             End If
             If LCase(destino.Name) <> "base_ipc.xlsx" And LCase(destino.Name) <> "irl_base.xlsx" And _
-               LCase(destino.Name) <> "chartpack_expectativas.xlsx" Then   ' bases de las minutas y del chartpack sin respaldo
+               LCase(destino.Name) <> "chartpack_expectativas.xlsx" And LCase(destino.Name) <> "base_ene.xlsx" Then   ' bases de las minutas y del chartpack sin respaldo
                 mPaso = "respaldo de " & destino.Name
                 RespaldarLibro destino, Padre(campos(1))
             End If

@@ -254,3 +254,9 @@ chartpack_expectativas/Inputs/BDE/
 chartpack_expectativas/Inputs/GSCPI/
 chartpack_expectativas/Outputs/temporal/
 chartpack_expectativas/Outputs/respaldo/
+
+# Minuta ENE: descargas del INE, figuras y temporales del cortafuego (se regeneran con ene/Code/minuta_ene.py)
+ene/Inputs/*.xlsx
+ene/Inputs/Figuras/
+ene/Outputs/temporal/
+ene/Outputs/respaldo/

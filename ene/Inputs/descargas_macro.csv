@@ -1,0 +1,11 @@
+tipo;url;archivo
+INE;https://www.ine.gob.cl/docs/default-source/ocupacion-y-desocupacion/cuadros-estadisticos/series-vigentes/indicadores_principales.xlsx?sfvrsn=afbd6d15_206;Inputs\indicadores_principales.xlsx
+INE;https://www.ine.gob.cl/docs/default-source/ocupacion-y-desocupacion/cuadros-estadisticos/series-vigentes/ajuste_estacional.xlsx?sfvrsn=617886e6_109;Inputs\ajuste_estacional.xlsx
+INE;https://www.ine.gob.cl/docs/default-source/ocupacion-y-desocupacion/cuadros-estadisticos/series-vigentes/categoria_cise.xlsx?sfvrsn=70dc54db_216;Inputs\categoria_cise.xlsx
+INE;https://www.ine.gob.cl/docs/default-source/ocupacion-y-desocupacion/cuadros-estadisticos/series-vigentes/categoria_ciso.xlsx?sfvrsn=ca29b1b6_14;Inputs\categoria_ciso.xlsx
+INE;https://www.ine.gob.cl/docs/default-source/ocupacion-y-desocupacion/cuadros-estadisticos/series-vigentes/rama.xlsx?sfvrsn=23a76b12_216;Inputs\rama.xlsx
+INE;https://www.ine.gob.cl/docs/default-source/ocupacion-y-desocupacion/cuadros-estadisticos/series-vigentes/horas.xlsx?sfvrsn=d294ce0e_207;Inputs\horas.xlsx
+INE;https://www.ine.gob.cl/docs/default-source/ocupacion-y-desocupacion/cuadros-estadisticos/series-vigentes/ocupados_ausentes.xlsx?sfvrsn=825be7ba_216;Inputs\ocupados_ausentes.xlsx
+INE;https://www.ine.gob.cl/docs/default-source/ocupacion-y-desocupacion/cuadros-estadisticos/series-vigentes/complementarios.xlsx?sfvrsn=513dfbba_205;Inputs\complementarios.xlsx
+INE;https://www.ine.gob.cl/docs/default-source/ocupacion-y-desocupacion/cuadros-estadisticos/series-vigentes/comparacion_ene_rraa.xlsx?sfvrsn=3213707b_206;Inputs\comparacion_ene_rraa.xlsx
+INE;https://www.ine.gob.cl/docs/default-source/informalidad-y-condiciones-laborales/cuadros-estadisticos/proyecciones_censo_2017/informalidad_tasas.xlsx?sfvrsn=cbf364e1_225;Inputs\informalidad_tasas.xlsx

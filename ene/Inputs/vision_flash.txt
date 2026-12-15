@@ -1,0 +1,3 @@
+# Visión de la Gerencia para cerrar el flash de empleo (opcional).
+# Escribe el texto en las líneas sin '#'; se agrega como último bullet del flash.
+# Déjalo vacío (solo comentarios) para no agregar nada.
