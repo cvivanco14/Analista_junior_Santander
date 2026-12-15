@@ -257,6 +257,7 @@ chartpack_expectativas/Outputs/respaldo/
 
 # Minuta ENE: descargas del INE, figuras y temporales del cortafuego (se regeneran con ene/Code/minuta_ene.py)
 ene/Inputs/*.xlsx
+!ene/Inputs/Calendario_Chile.xlsx
 ene/Inputs/Figuras/
 ene/Outputs/temporal/
 ene/Outputs/respaldo/

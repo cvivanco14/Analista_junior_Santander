@@ -368,7 +368,9 @@ def leeme(lb, t, fuente_sa=""):
         "Indicadores": "Indicadores principales (ambos sexos, (H) hombres, (M) mujeres): PET, fuerza de trabajo, "
                        "ocupados, desocupados, fuera de la FT y tasas.",
         "SA": "Cifras con ajuste estacional del INE: tasa de desocupación oficial y ajustada; FT, ocupados y "
-              "desocupados ajustados.",
+              "desocupados ajustados. Desde la columna R: tasas de participación y de ocupación desestacionalizadas "
+              "por la Minuta (X-13ARIMA-SEATS con calendario chileno, Inputs/Calendario_Chile.xlsx); el INE no las "
+              "publica.",
         "Categoria": "Ocupados según categoría en la ocupación (CISE-93), desde 2010.",
         "Categoria_CISO": "Ocupados según situación en la ocupación (CISO-18), desde 2020 (incluye contratistas "
                           "dependientes).",
@@ -413,15 +415,16 @@ def _valor(v):
     return v
 
 
-def crear_xlsx(lb, ruta):
-    """Libro nuevo (openpyxl) con formato: encabezados en rojo, fechas mmm-yy, anchos y paneles fijos."""
+def crear_xlsx(lb, ruta, hojas=None):
+    """Libro nuevo (openpyxl) con formato: encabezados en rojo, fechas mmm-yy, anchos y paneles fijos.
+    hojas: solo esas (por defecto, todas las de ORDEN)."""
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
 
     wb = Workbook()
     wb.remove(wb.active)
     rojo, gris = PatternFill("solid", start_color="EC0000"), PatternFill("solid", start_color="F2F2F2")
-    for nombre in ORDEN:
+    for nombre in (hojas or ORDEN):
         h = lb.hojas[nombre]
         ws = wb.create_sheet(nombre)
         for fila in h["filas"]:

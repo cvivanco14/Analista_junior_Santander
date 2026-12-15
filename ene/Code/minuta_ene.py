@@ -24,6 +24,7 @@ Uso (en Spyder: abrir ..\run_minuta_ene.py y F5):
     python minuta_ene.py --via-excel           # fuerza la descarga a través de Excel (cortafuego)
 """
 import argparse
+import copy
 import datetime as dt
 import os
 import re
@@ -40,6 +41,7 @@ if str(CODE) not in sys.path:
     sys.path.insert(0, str(CODE))
 import base_ene as be  # noqa: E402
 import datos_ene as de  # noqa: E402
+import desestacionalizacion_ene as dx  # noqa: E402
 from datos_ene import MESES, MESES_CORTOS, RAMAS, SERVICIOS, etiqueta_trimestre  # noqa: E402
 
 PROYECTO = CODE.parent
@@ -320,6 +322,11 @@ class _LibroOpenpyxl:
                 c.value = be._valor(v)
                 if i > 1 and j <= len(formatos) and formatos[j - 1] and v is not None:
                     c.number_format = formatos[j - 1]
+        if formatos:                                  # encabezado de columnas nuevas (p. ej. las X-13 de SA) en rojo
+            for j in range(2, n_cols + 1):
+                c = ws.cell(1, j)
+                if not c.fill or c.fill.fill_type is None:
+                    c._style = copy.copy(ws.cell(1, 1)._style)
         for i in range(len(filas) + 1, previo + 1):   # filas que sobran de la corrida anterior (solo sus columnas)
             for j in range(1, n_cols + 1):
                 ws.cell(i, j).value = None
@@ -349,6 +356,12 @@ class _LibroExcel:
             sh.range((len(filas) + 1, 1), (previo, n_cols)).clear_contents()
         filas = [[be._valor(v) for v in f] for f in filas]
         sh.range((1, 1)).value = filas            # filas del mismo largo; los textos '=...' quedan como fórmulas
+        if formatos:                                  # encabezado de columnas nuevas (p. ej. las X-13 de SA) en rojo
+            for j in range(2, n_cols + 1):
+                if sh.range((1, j)).color is None and sh.range((1, 1)).color is not None:
+                    sh.range((1, 1)).api.Copy()
+                    sh.range((1, j)).api.PasteSpecial(-4122)     # xlPasteFormats
+                    sh.range((1, j)).value = filas[0][j - 1]
         for j, fmt in enumerate(formatos, start=1):
             if fmt and len(filas) > 1:
                 sh.range((2, j), (len(filas), j)).number_format = fmt
@@ -380,14 +393,61 @@ def _abrir_libro(ruta):
     return _LibroOpenpyxl(ruta)
 
 
+# Hojas de Base_ENE.xlsx que el script nunca toca (además de las que tengan color de pestaña): las editas tú.
+HOJAS_PROPIAS = {"Calculos"}
+
+
+def hojas_del_libro(ruta):
+    """{hoja: tiene color de pestaña} de un .xlsx (leído del zip: funciona aunque el libro esté abierto)."""
+    import xml.etree.ElementTree as ET
+    ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
+          "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships"}
+    with zipfile.ZipFile(ruta) as z:
+        wb = ET.fromstring(z.read("xl/workbook.xml"))
+        rels = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+        destino = {r.get("Id"): r.get("Target") for r in rels}
+        hojas = {}
+        for sh in wb.find("m:sheets", ns):
+            t = destino[sh.get(f"{{{ns['r']}}}id")].lstrip("/")
+            t = t if t.startswith("xl/") else "xl/" + t
+            cabeza = z.read(t)[:4000].decode("utf-8", "ignore")   # sheetPr va al inicio de la hoja
+            hojas[sh.get("name")] = "<tabColor" in cabeza or ":tabColor" in cabeza
+    return hojas
+
+
+def hojas_a_escribir(ruta=BASE):
+    """Hojas que el script escribe en Base_ENE.xlsx: las suyas que no tienen color de pestaña ni están en
+    HOJAS_PROPIAS. Si el libro ya existe, las de cálculo que hayas borrado no se vuelven a crear (las de datos sí)."""
+    if not ruta.exists():
+        return list(be.ORDEN), []
+    try:
+        libro = hojas_del_libro(ruta)
+    except Exception as e:  # noqa: BLE001
+        sys.exit(f"No pude leer las hojas de {ruta} ({e}).")
+    escribir, omitidas = [], []
+    for hoja in be.ORDEN:
+        if hoja in HOJAS_PROPIAS or libro.get(hoja) or (hoja not in libro and hoja not in be.HOJAS_DATOS):
+            omitidas.append(hoja)
+        else:
+            escribir.append(hoja)
+    return escribir, omitidas
+
+
+def _aviso_omitidas(omitidas):
+    if omitidas:
+        print(f"  Base_ENE: no se tocan {', '.join(omitidas)} (con color de pestaña, propias o borradas).")
+
+
 def escribir_base(lb, ruta=BASE):
-    """Crea Base_ENE.xlsx (con formato) o, si existe, reescribe solo sus hojas y columnas."""
+    """Crea Base_ENE.xlsx (con formato) o, si existe, reescribe solo sus hojas sin color y sus columnas."""
     ruta.parent.mkdir(parents=True, exist_ok=True)
     if not ruta.exists():
         return be.crear_xlsx(lb, ruta)
+    hojas, omitidas = hojas_a_escribir(ruta)
+    _aviso_omitidas(omitidas)
     libro = _abrir_libro(ruta)
     try:
-        for hoja in be.ORDEN:
+        for hoja in hojas:
             h = lb.hojas[hoja]
             formatos = [] if h.get("libre") else h["formatos"]
             libro.escribir(hoja, h["filas"], formatos)
@@ -400,13 +460,16 @@ def escribir_base(lb, ruta=BASE):
 
 
 def dejar_para_la_macro(lb):
-    """Con --desde-macro no se abre Base_ENE.xlsx: las hojas van a Outputs/temporal/Base_ENE_minuta.xlsx y
-    Outputs/temporal/pegar.txt le dice a la macro que las pegue en Base_ENE.xlsx (cada hoja desde A1)."""
+    """Con --desde-macro no se abre Base_ENE.xlsx: las hojas que se pueden escribir van a
+    Outputs/temporal/Base_ENE_minuta.xlsx y Outputs/temporal/pegar.txt le dice a la macro que las pegue en
+    Base_ENE.xlsx (cada hoja desde A1). Las hojas con color de pestaña y Calculos no van."""
     TEMPORAL.mkdir(parents=True, exist_ok=True)
     nuevo = TEMPORAL / "Base_ENE_minuta.xlsx"
     if nuevo.exists():
         nuevo.unlink()
-    be.crear_xlsx(lb, nuevo)
+    hojas, omitidas = hojas_a_escribir(BASE)
+    _aviso_omitidas(omitidas)
+    be.crear_xlsx(lb, nuevo, hojas)
     (TEMPORAL / "pegar.txt").write_text(f"{nuevo.resolve()};{BASE.resolve()};hojas", encoding="utf-8")
     return nuevo
 
@@ -703,8 +766,9 @@ def grafico_pptx(fg, lam, spec, x, y, w, h):
 # ─────────────────────────────────────────────────────────────────────────────
 
 class Minuta:
-    def __init__(self, datos, expectativa=None, hoy=None):
+    def __init__(self, datos, expectativa=None, hoy=None, texto_x13=""):
         self.d = datos
+        self.texto_x13 = texto_x13
         faltan = [h for h in ("Indicadores", "SA", "Categoria", "Rama", "Informalidad", "Horas") if datos[h].empty]
         if faltan:
             sys.exit(f"Faltan datos del INE ({', '.join(faltan)}). Revisa los mensajes de descarga de arriba.")
@@ -1321,7 +1385,8 @@ class Minuta:
         print(f"  ✅ Datos de cuadros y figuras: {self.datos_xlsx()}")
         print(f"  ✅ Flash: {self.flash_txt()}")
         lb = be.construir(self.d, self.t)
-        be.leeme(lb, self.t, "SA: series desestacionalizadas publicadas por el INE (ajuste_estacional.xlsx).")
+        be.leeme(lb, self.t, "SA: series desestacionalizadas publicadas por el INE (ajuste_estacional.xlsx). "
+                 + self.texto_x13)
         if desde_macro:
             print(f"  ✅ Hojas de Base_ENE en {dejar_para_la_macro(lb)} (la macro las pega en {BASE})")
         else:
@@ -1369,4 +1434,6 @@ if __name__ == "__main__":
     print("  2) Minuta")
     if args.expectativa is None:
         print("  Aviso: sin --expectativa (EXPECTATIVA en run_minuta_ene.py); el flash no compara con el mercado.")
-    Minuta(datos, expectativa=args.expectativa).construir(desde_macro=args.desde_macro)
+    print("  Desestacionalización X-13 (calendario chileno): tasas de participación y de ocupación")
+    texto_x13 = dx.agregar_sa(datos)
+    Minuta(datos, expectativa=args.expectativa, texto_x13=texto_x13).construir(desde_macro=args.desde_macro)
