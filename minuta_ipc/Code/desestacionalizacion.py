@@ -1,5 +1,9 @@
 """Desestacionalización de los índices por subclase con X-13ARIMA-SEATS y calendario chileno (Minuta IPC).
 
+Usa el módulo común desestacionalizacion_x13.py (junto a formato_graficos.py: formato/ o el Manual de Estilo de
+SharePoint) con la misma especificación de abajo (log, días hábiles y Semana Santa siempre incluidos, intentos con
+menos outliers). Si no lo encuentra, usa el código de este archivo (mismo resultado).
+
 * X-13ARIMA-SEATS (Census Bureau), corrido directamente (spec + archivos de datos; tabla d11). El ejecutable se busca, en orden, en la variable de
   entorno X13PATH, en Inputs/X13/ (x13as.exe o x13as_html.exe) y en el paquete x13binary
   (una vez: python -m pip install x13binary).
@@ -143,7 +147,50 @@ def desestacionalizar_x13(serie: pd.Series, x13, reg: pd.DataFrame, carpeta: Pat
     return None, "sin ajuste (X-13 no convergió): índice original"
 
 
+INTENTOS_IPC = ((True, "completo"), (True, "ao"), (False, "ao"), (True, "sin"), (False, "sin"))
+
+
+def _modulo_comun():
+    """desestacionalizacion_x13 (módulo común del Manual de Estilo) o None."""
+    import sys
+    aqui = Path(__file__).resolve().parent
+    candidatos = [Path(os.environ["FORMATO_GRAFICOS_DIR"])] if os.environ.get("FORMATO_GRAFICOS_DIR") else []
+    for p in [aqui, *aqui.parents]:
+        candidatos += [p / "formato"] + [p / adm / "Manual de Estilo" for adm in ("00_Administrativos", "Administrativos")]
+    carpeta = next((c for c in candidatos if (c / "desestacionalizacion_x13.py").is_file()), None)
+    if carpeta is None:
+        return None
+    if str(carpeta) not in sys.path:
+        sys.path.insert(0, str(carpeta))
+    import desestacionalizacion_x13
+    return desestacionalizacion_x13
+
+
 def indices_sa(indices: pd.DataFrame, inputs: Path, log=print):
+    """Índices desestacionalizados por subclase (columnas = códigos). Devuelve (DataFrame, Series con el método por
+    subclase) o (None, None) si no hay ejecutable de X-13. Con el módulo común si está; si no, con el código local."""
+    dx = _modulo_comun()
+    if dx is None:
+        return _indices_sa_local(indices, inputs, log)
+    x13 = dx.buscar_x13([inputs]) or buscar_x13(inputs)
+    if not x13:
+        log("Aviso: no encontré X-13ARIMA-SEATS. Instálalo una vez con: python -m pip install x13binary "
+            "(o deja x13as.exe en Inputs\\X13\\, o define X13PATH). No se actualizan Indices_SA ni Agregados_SA.")
+        return None, None
+    log(f"Desestacionalizando {indices.shape[1]} subclases con X-13ARIMA-SEATS ({Path(x13).name}; módulo común "
+        f"{Path(dx.__file__).name} {getattr(dx, 'VERSION', '')})...")
+    sa, metodo = dx.desestacionalizar_df(indices, minimo=36, x13=x13, transform="log",
+                                         variables=("dias_hab", "s_santa"), intentos=INTENTOS_IPC, aictest=False,
+                                         centrar=(indices.index.min().to_timestamp(),
+                                                  (indices.index.max() + 12).to_timestamp()))
+    malos = metodo[~metodo.str.startswith("X-13")]
+    if len(malos):
+        log(f"  Aviso: {len(malos)} subclases sin ajuste X-13: {', '.join(map(str, malos.index[:10]))}"
+            + (" ..." if len(malos) > 10 else ""))
+    return sa, metodo
+
+
+def _indices_sa_local(indices: pd.DataFrame, inputs: Path, log=print):
     """Índices desestacionalizados por subclase (columnas = códigos). Devuelve (DataFrame, Series con el método por
     subclase) o (None, None) si no hay ejecutable de X-13."""
     x13 = buscar_x13(inputs)
