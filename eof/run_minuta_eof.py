@@ -11,8 +11,10 @@ from pathlib import Path
 
 ENCUESTA = None         # p. ej. "2026-10-Post" para una encuesta en particular; None = la última publicada
 SIN_DESCARGA = False    # True: usar solo lo que ya está en Inputs (o en Descargas)
-VIA_EXCEL = False       # True: bajar la TPM con Excel (Lanzador_IPC.xlsm); se activa solo si Python no tiene internet
+BAJAR_RAW = False       # True: dejar en Inputs/raw TODAS las planillas desde 2018 (70 MB); False: solo las que faltan
+VIA_EXCEL = False       # True: cortafuego (planillas con el navegador y TPM con Lanzador_IPC.xlsm); si Python no tiene
+                        #       internet se activa solo
 
 sys.argv = (["minuta_eof.py"] + (["--encuesta", ENCUESTA] if ENCUESTA else []) + (["--sin-descarga"] if SIN_DESCARGA else [])
-            + (["--via-excel"] if VIA_EXCEL else []))
+            + (["--bajar-raw"] if BAJAR_RAW else []) + (["--via-excel"] if VIA_EXCEL else []))
 runpy.run_path(str(Path(__file__).resolve().parent / "Code" / "minuta_eof.py"), run_name="__main__")

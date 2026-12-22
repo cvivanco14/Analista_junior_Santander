@@ -38,6 +38,7 @@ H_RESUMEN = INPUTS / "historia_resumen.csv"
 H_DIST = INPUTS / "historia_distribuciones.csv"
 H_MEDIANAS = INPUTS / "historia_medianas.csv"
 ARCHIVO_TPM = INPUTS / "tpm_efectiva.csv"
+CATALOGO = INPUTS / "planillas_eof.csv"      # enlace directo de cada planilla publicada (para bajarlas con el navegador)
 
 MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
          "septiembre", "octubre", "noviembre", "diciembre"]
@@ -154,18 +155,37 @@ def _abrir_navegador(p):
     raise RuntimeError(f"No pude abrir un navegador (python -m playwright install chromium): {ultimo}")
 
 
-def descargar(ya_estan=()):
-    """Baja a Inputs/raw las planillas Pre/Post RPM publicadas que no estén en `ya_estan` ni en la carpeta.
-    Devuelve cuántas bajó. (El sitio del BCCh solo entrega archivos a un navegador: se usa Playwright.)"""
+def leer_catalogo():
+    """{(rpm, tipo): enlace} de las planillas publicadas la última vez que se pudo leer la página del BCCh."""
+    if not CATALOGO.exists():
+        return {}
+    t = pd.read_csv(CATALOGO, sep=";", dtype=str)
+    return {(pd.Period(r, "M"), x): u for r, x, u in zip(t["rpm"], t["tipo"], t["enlace"])}
+
+
+def en_raw():
+    """Encuestas cuya planilla está en Inputs/raw."""
+    return {c for c in (reconocer(f.name) for f in RAW.glob("*.xls*") if not f.name.startswith("~$")) if c}
+
+
+def por_bajar(publicadas, ya_estan, todas=False):
+    """Planillas que faltan en Inputs/raw: las nuevas (no están en la historia) y siempre las dos últimas, que son las
+    que compara la minuta. Las demás ya vienen leídas en Inputs/historia_*.csv; todas=True las baja igual."""
+    orden = sorted(publicadas, key=lambda c: (c[0], c[1] == "Post"))
+    tengo = en_raw()
+    return [c for c in orden if c not in tengo and (todas or c not in ya_estan or c in orden[-2:])]
+
+
+def descargar(ya_estan=(), todas=False):
+    """Baja a Inputs/raw las planillas Pre/Post RPM que falten (ver por_bajar). Devuelve cuántas bajó. (El sitio del BCCh solo entrega archivos a un navegador: se usa Playwright.)"""
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=1) as hilo:    # Playwright síncrono no corre dentro del loop de Spyder
-        return hilo.submit(_descargar, set(ya_estan)).result()
+        return hilo.submit(_descargar, set(ya_estan), todas).result()
 
 
-def _descargar(ya_estan):
+def _descargar(ya_estan, todas):
     from playwright.sync_api import sync_playwright
     RAW.mkdir(parents=True, exist_ok=True)
-    locales = {reconocer(f.name) for f in RAW.glob("*.xls*")}
     n = 0
     with sync_playwright() as p:
         nav = _abrir_navegador(p)
@@ -181,9 +201,13 @@ def _descargar(ya_estan):
         if not links:
             nav.close()
             raise RuntimeError("No encontré planillas de la EOF en la página del BCCh (¿bloqueo del sitio?).")
-        faltan = {c: h for c, h in links.items() if c not in ya_estan and c not in locales}
-        print(f"  {len(links)} planillas Pre/Post RPM publicadas, {len(faltan)} por descargar")
-        for (per, tipo), h in sorted(faltan.items()):
+        links = {**leer_catalogo(), **links}
+        pd.DataFrame([(str(p_), t, links[p_, t]) for p_, t in sorted(links)], columns=["rpm", "tipo", "enlace"]
+                     ).to_csv(CATALOGO, sep=";", index=False)
+        faltan = por_bajar(links, ya_estan, todas)
+        print(f"  {len(links)} planillas Pre/Post RPM publicadas, {len(en_raw())} en Inputs/raw, {len(faltan)} por descargar")
+        for per, tipo in faltan:
+            h = links[per, tipo]
             destino = RAW / nombre_archivo(per, tipo)
             try:
                 with pag.expect_download(timeout=60_000) as d:

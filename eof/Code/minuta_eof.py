@@ -589,7 +589,7 @@ def excel(m, destino):
 # PRINCIPAL
 # ─────────────────────────────────────────────────────────────────────────────
 
-def obtener_datos(descargar=True, via_excel=False):
+def obtener_datos(descargar=True, via_excel=False, todas=False):
     """Actualiza la historia (planillas EOF) y la TPM. Si Python no tiene internet: planillas con el navegador y
     TPM con Excel (Lanzador_IPC.xlsm); si nada resulta, se usa lo guardado en Inputs/."""
     import cortafuego_eof as C
@@ -598,11 +598,14 @@ def obtener_datos(descargar=True, via_excel=False):
         print(f">> {n} planilla(s) EOF recogidas de Descargas -> Inputs/raw")
     if descargar:
         print(">> Planillas de la EOF (BCCh)")
+        ya = D.encuestas_en_historia()
         try:
-            D.descargar(D.encuestas_en_historia())
-        except Exception as e:  # noqa: BLE001 - cortafuego o sin Playwright
-            print(f"  Python no pudo descargar ({str(e).splitlines()[0][:120]}).\n"
-                  "  Se usa la historia guardada. Para agregar la última encuesta: run_descarga_eof.py (navegador).")
+            if via_excel:
+                raise ConnectionError("--via-excel: las planillas no se pueden bajar con Excel, van por el navegador")
+            D.descargar(ya, todas)
+        except Exception as e:  # noqa: BLE001 - cortafuego o sin Playwright: navegador predeterminado
+            print(f"  Python no descargó ({(str(e).splitlines() or [type(e).__name__])[0][:120]}). Sigo con el navegador:")
+            C.descargar_con_navegador(ya, todas)
     k = D.actualizar_historia()
     if k:
         print(f"  {k} encuesta(s) nueva(s) en la historia")
@@ -626,13 +629,15 @@ def main():
     ap.add_argument("--regenerar-vision", action="store_true",
                     help="reescribir Inputs/vision_<AAAA-MM>_<Pre|Post>.txt con el borrador automático (pierde lo editado)")
     ap.add_argument("--sin-presentacion", action="store_true", help="solo HTML y Excel (sin PPTX/PDF)")
-    ap.add_argument("--via-excel", action="store_true", help="cortafuego: la TPM se baja con Excel (Lanzador_IPC.xlsm)")
+    ap.add_argument("--bajar-raw", action="store_true", help="bajar a Inputs/raw todas las planillas desde 2018 (70 MB)")
+    ap.add_argument("--via-excel", action="store_true",
+                    help="cortafuego: planillas con el navegador y TPM con Excel (Lanzador_IPC.xlsm)")
     ap.add_argument("--desde-macro", action="store_true", help="(lo usa la macro) lee la TPM que bajó Excel")
     args = ap.parse_args()
     if args.desde_macro:
         import cortafuego_eof as C
         return C.desde_macro()
-    enc, tpm = obtener_datos(not args.sin_descarga, args.via_excel)
+    enc, tpm = obtener_datos(not args.sin_descarga, args.via_excel, args.bajar_raw)
     act = enc.orden[-1]
     if args.encuesta:
         x = re.fullmatch(r"(20\d\d-\d\d)[-_ ]?(pre|post)", args.encuesta.strip(), re.I)

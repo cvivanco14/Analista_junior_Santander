@@ -3,8 +3,8 @@ r"""
 Cortafuego de la Minuta EOF (cuando Python no tiene internet)
 =============================================================
 - Planillas de la EOF: el sitio del BCCh (Incapsula) solo entrega archivos a un navegador real, así que la macro de
-  Excel no sirve. descargar_con_navegador() abre la página de encuestas del BCCh; se hace clic en la planilla y el
-  script la recoge de Descargas y la deja en Inputs/raw (run_descarga_eof.py).
+  Excel no sirve (recibe una página de bloqueo). descargar_con_navegador() abre los enlaces directos guardados en
+  Inputs/planillas_eof.csv en el navegador predeterminado, recoge las planillas de Descargas y las deja en Inputs/raw.
 - TPM efectiva (BDE): se baja con Excel a través de Lanzador_IPC.xlsm, la macro común a todas las minutas
   (minuta_ipc\Code\LanzadorIPC.bas), que se busca en la carpeta del proyecto y sus superiores, en carpetas hermanas y
   en ...\General\10_Bases y Analisis\Local dentro de la carpeta sincronizada de OneDrive.
@@ -75,27 +75,58 @@ def barrer_descargas():
     return n
 
 
-def descargar_con_navegador(espera=180):
-    """Abre la página de encuestas del BCCh y espera a que llegue a Descargas una planilla de la EOF."""
-    n = barrer_descargas()
-    if n:
-        print(f"{n} planilla(s) recogidas de Descargas -> Inputs/raw")
-        return n
-    print("Se abre la página de encuestas del BCCh: en 'Encuesta de Operadores Financieros (EOF)', hacer clic en la "
-          f"última planilla (si el navegador pregunta: Guardar). Espero hasta {espera // 60} minutos...")
+def _abrir(u):
     if sys.platform == "win32":
-        os.startfile(D.URL_ENCUESTAS)
+        os.startfile(u)     # navegador predeterminado
     else:
-        webbrowser.open(D.URL_ENCUESTAS)
+        webbrowser.open(u)
+
+
+def _esperar(listo, espera):
+    """Revisa Descargas cada 2 segundos hasta que listo() sea verdadero o se acabe el tiempo."""
     fin = time.time() + espera
     while time.time() < fin:
         time.sleep(2)
-        n = barrer_descargas()
-        if n:
-            print(f"ok: {n} planilla(s) -> Inputs/raw. Ahora correr run_minuta_eof.py")
-            return n
-    print("No llegó ninguna planilla. También se puede dejar a mano en Inputs/raw y correr run_minuta_eof.py.")
-    return 0
+        barrer_descargas()
+        if listo():
+            return True
+    return False
+
+
+def descargar_con_navegador(ya_estan=(), todas=False, buscar_nueva=None, espera=60):
+    """Baja las planillas con el navegador predeterminado: las conocidas, por su enlace directo (sin clics). El enlace
+    de una encuesta nueva no se puede adivinar: se abre la página del BCCh y ahí hay que hacer un clic.
+    buscar_nueva: None = solo si la última encuesta cerró hace 12 días o más. Devuelve cuántas llegaron a Inputs/raw."""
+    antes = D.en_raw()
+    barrer_descargas()
+    print(f"  Carpeta de descargas del navegador: {carpeta_descargas()}")
+    catalogo, fallas = D.leer_catalogo(), 0
+    for c in D.por_bajar(catalogo, ya_estan, todas):
+        print(f"  abriendo en el navegador: {D.nombre_archivo(*c)}")
+        _abrir(catalogo[c])
+        if _esperar(lambda: c in D.en_raw(), espera):
+            print("    ok -> Inputs/raw")
+            fallas = 0
+            continue
+        print("    no llegó: revisar si el navegador pide confirmar la descarga (Guardar / Mantener) o si guarda en otra carpeta")
+        fallas += 1
+        if fallas == 2:
+            print("  Dos seguidas sin llegar: no sigo con las demás.")
+            break
+    if buscar_nueva is None:
+        r = D._leer_csv(D.H_RESUMEN, ["fecha"])
+        buscar_nueva = not len(r) or (pd.Timestamp.today() - r["fecha"].max()).days >= 12
+    if buscar_nueva and fallas < 2:
+        previas = D.en_raw()
+        ultima = max(set(catalogo) | previas | set(ya_estan), key=lambda c: (c[0], c[1] == "Post"), default=None)
+        print(f"  Última conocida: {D.nombre_enc(ultima) if ultima else 'ninguna'}. Se abre la página del BCCh: si en "
+              f"'Encuesta de Operadores Financieros (EOF)' hay una más nueva, hacer clic en ella. Espero {espera} segundos...")
+        _abrir(D.URL_ENCUESTAS)
+        if not _esperar(lambda: D.en_raw() - previas, espera):
+            print("  No llegó una planilla nueva.")
+    n = len(D.en_raw() - antes)
+    print(f"  {n} planilla(s) nuevas en Inputs/raw")
+    return n
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -155,6 +186,9 @@ def tpm_via_excel():
     escribir_manifiesto()
     lanz = buscar_lanzador() if sys.platform == "win32" else None
     if lanz is None:
+        print("  Excel: solo funciona en Windows." if sys.platform != "win32" else
+              f"  Excel: no encuentro {NOMBRE_LANZADOR} en el proyecto, sus carpetas superiores o hermanas, ni en "
+              f"General\\{RUTA_LANZADOR} de OneDrive.")
         return False
     try:
         import win32com.client
@@ -203,4 +237,6 @@ def desde_macro():
 
 
 if __name__ == "__main__":
-    descargar_con_navegador()
+    print(">> Planillas de la EOF con el navegador")
+    descargar_con_navegador(D.encuestas_en_historia(), todas="--todas" in sys.argv, buscar_nueva=True, espera=90)
+    print("Listo. Ahora correr run_minuta_eof.py")
