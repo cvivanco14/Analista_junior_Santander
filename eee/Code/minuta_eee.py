@@ -13,11 +13,11 @@ Ejecutar (no hay que editar nada):
     python minuta_eee.py --sin-descarga     # solo con las planillas que ya están en Inputs/raw
 
 Requisitos (una vez):
-    python -m pip install pandas openpyxl pillow numpy scipy playwright rapidocr_onnxruntime
-    python -m playwright install chromium   # en Windows, si falta, usa Microsoft Edge
+    python -m pip install pandas openpyxl pillow numpy scipy lxml python-pptx
 """
 import argparse
 import html
+import re
 import sys
 from pathlib import Path
 
@@ -687,25 +687,24 @@ def excel(periodo, comp, dist, dist_ant, hist, cur, prev):
     return destino
 
 
-def obtener_microdatos(periodo=None, descargar=True):
-    """BASE EEE más nueva: la baja con Playwright; si Python no tiene internet (cortafuego), la pide al
-    navegador y la recoge de Descargas; si nada resulta, usa la que ya esté en Inputs/raw."""
-    import descarga_navegador as N
-    recogidas = N.barrer_descargas()          # BASE EEE bajada a mano que esté en Descargas
+def obtener_microdatos(periodo=None, descargar=True, via_excel=False, desde_macro=False):
+    """BASE EEE más nueva y TPM; con cortafuego, a través de Lanzador_IPC.xlsm (descarga_bcch.py). Si nada resulta, usa la
+    que ya esté en Inputs/raw."""
+    import descarga_bcch as B
+
+    def destino(nombre):
+        per = M.periodo_de(nombre.replace("+", " ")) if re.search(r"\.xlsx?$", nombre, re.I) else None
+        return M.D.RAW / M.nombre_base(per) if per is not None else None
+
+    recogidas = B.recoger_descargas(destino)      # BASE EEE bajada a mano que esté en Descargas
     if recogidas:
-        print(f">> {len(recogidas)} archivo(s) EEE recogidos de Descargas -> Inputs/raw")
-    locales = M.bases_locales()
-    if descargar and not (periodo is not None and periodo in locales):
-        print(">> Descargando la BASE EEE (microdatos) del BCCh")
-        try:
-            M.descargar(periodo)
-        except Exception as e:  # noqa: BLE001 - cortafuego o sin Playwright: se usa el navegador
-            print(f"  Python no pudo descargar ({str(e).splitlines()[0][:120]}).\n"
-                  "  Uso el navegador (cortafuego): se abre la BASE EEE y se recoge de Descargas.")
-            try:
-                N.descargar(periodo)
-            except SystemExit as e2:
-                print(f"⚠️ {e2}\n   Sigo con la BASE EEE que ya está en Inputs/raw.")
+        print(f">> {recogidas} archivo(s) EEE recogidos de Descargas -> Inputs/raw")
+    if descargar:
+        print(">> BASE EEE (microdatos, BCCh) y TPM efectiva (BDE)")
+        tengo = M.bases_locales()       # una BASE trae todos los meses anteriores
+        alcanza = periodo is not None and bool(tengo) and max(tengo) >= periodo
+        B.descargar(M.D.RAW.parents[1], Path(__file__).name, [M.URL_ENCUESTAS], lambda h: [] if alcanza else M.por_bajar(h),
+                    M.ARCHIVO_TPM, 2002, via_excel=via_excel, reusar=desde_macro)
     locales = M.bases_locales()
     if not locales:
         sys.exit("No hay ninguna 'BASE EEE <MMAAAA>.xlsx' en Inputs/raw. Bájala desde "
@@ -721,9 +720,18 @@ def main():
     ap.add_argument("--regenerar-vision", action="store_true",
                     help="reescribir Inputs/vision_<AAAA-MM>.txt con el borrador automático (pierde lo editado)")
     ap.add_argument("--sin-presentacion", action="store_true", help="solo el HTML (sin PPTX/PDF)")
+    ap.add_argument("--via-excel", action="store_true",
+                    help="descargar con Lanzador_IPC.xlsm (se activa solo si Python no tiene internet)")
+    ap.add_argument("--desde-macro", action="store_true", help="(lo usa la macro) páginas y TPM ya bajadas")
+    ap.add_argument("--solo-descarga", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
+    if args.desde_macro:
+        import descarga_bcch as B
+        B.terminar_macro(M.D.RAW.parents[1])
+        if args.solo_descarga:      # la macro solo tenía que bajar los archivos; la minuta sigue en el script que la llamó
+            return
     periodo = pd.Period(args.mes, "M") if args.mes else None
-    micro = obtener_microdatos(periodo, descargar=not args.sin_descarga)
+    micro = obtener_microdatos(periodo, not args.sin_descarga, args.via_excel, args.desde_macro)
     periodo = periodo or micro.ultimo
     if not micro.hay(periodo):
         sys.exit(f"La {micro.path.name} no trae la encuesta de {mes_txt(periodo, False)} (llega hasta "

@@ -21,9 +21,9 @@ archivo manda: editarlo y volver a correr. `--regenerar-vision` lo reescribe des
 
 | Carpeta | Contenido |
 |---|---|
-| (raíz) | `run_minuta_eof.py`: lanzador (F5 en Spyder / VS Code). `run_descarga_eof.py`: descarga por el navegador (cortafuego). |
-| `Code/` | `datos_eof.py` (descarga y lectura), `vision_eof.py` (texto), `presentacion_eof.py` (PPTX/PDF), `minuta_eof.py` (corre todo: HTML, Excel y presentación), `cortafuego_eof.py` y `minuta_eof.css`. |
-| `Inputs/` | `historia_*.csv` (todas las encuestas ya leídas), `planillas_eof.csv` (enlaces), `tpm_efectiva.csv`, `vision_*.txt` y `raw/` (planillas; no se sube a GitHub). |
+| (raíz) | `run_minuta_eof.py`: lanzador (F5 en Spyder / VS Code). |
+| `Code/` | `datos_eof.py` (lectura), `vision_eof.py` (texto), `presentacion_eof.py` (PPTX/PDF), `minuta_eof.py` (corre todo: HTML, Excel y presentación), `descarga_bcch.py` (descarga y cortafuego; mismo archivo que en `eee/Code`) y `minuta_eof.css`. |
+| `Inputs/` | `historia_*.csv` (todas las encuestas ya leídas), `tpm_efectiva.csv`, `vision_*.txt` y `raw/` (planillas; no se sube a GitHub). |
 | `Outputs/` | Presentación, HTML y Excel. |
 
 ## Datos
@@ -46,18 +46,19 @@ archivo manda: editarlo y volver a correr. `--regenerar-vision` lo reescribe des
 - En cada corrida se bajan las encuestas nuevas y siempre las dos que se comparan. Para tener todas (70 MB):
   `BAJAR_RAW = True` en `run_minuta_eof.py`, o `--bajar-raw`.
 
-**Cortafuego (Python sin internet)**
+**Cortafuego (Python sin internet).** Se activa solo, sin clics ni ventanas, con el mismo `Lanzador_IPC.xlsm` de la
+Minuta IPC (`VIA_EXCEL = True` o `--via-excel` lo fuerza):
 
-1. Planillas: **no se pueden bajar con Excel**; el sitio del BCCh solo entrega archivos a un navegador y a Excel le
-   responde una página de bloqueo. Si Python no puede, la minuta abre los enlaces directos (`Inputs/planillas_eof.csv`) en
-   el navegador predeterminado, recoge los archivos de Descargas y los deja en `Inputs/raw`. `run_descarga_eof.py` hace
-   solo ese paso (`TODAS = True` para todas).
-2. Encuesta recién publicada: su enlace no se conoce de antemano, así que se abre la página del BCCh y hay que hacer un
-   clic en ella. También sirve bajarla antes a mano: siempre se revisa Descargas.
-3. Si el navegador pregunta, elegir Guardar o Mantener.
-4. TPM: se baja con Excel oculto y `Lanzador_IPC.xlsm` (`VIA_EXCEL = True` lo fuerza). Se busca en la carpeta del
-   proyecto, sus superiores, carpetas hermanas y `General\10_Bases y Analisis\Local`.
-5. Si nada resulta, se usa lo guardado en `Inputs/`.
+1. El script escribe `Inputs/descargas_macro.csv`, abre el lanzador en un Excel oculto y la macro baja lo de esa lista.
+2. El sitio del Banco Central, a diferencia del INE, no le entrega archivos a Excel (responde una página de bloqueo). Por
+   eso, para las planillas, la macro usa Edge oculto (o Chrome), con un perfil temporal que no toca el Edge abierto ni la carpeta
+   Descargas. La TPM la baja Excel directo del BDE.
+3. Son dos pasadas: primero la página de encuestas, donde se lee el enlace de lo recién publicado, y luego las planillas.
+4. Lo que no llegue con la macro lo pide Python con el mismo Edge oculto. Si nada resulta, se usa lo guardado en `Inputs/`.
+
+**Una sola vez:** importar la versión nueva de `minuta_ipc/Code/LanzadorIPC.bas` en `Lanzador_IPC.xlsm` (Alt+F11, quitar el
+módulo LanzadorIPC anterior, *Archivo* → *Importar archivo…*, guardar). También se puede correr desde el lanzador con la
+macro `ActualizarMinutaEOF`.
 
 ## Uso
 
@@ -68,6 +69,6 @@ python eof/Code/minuta_eof.py --encuesta 2026-10-Post  # una encuesta vs la que 
 python eof/Code/minuta_eof.py --sin-descarga           # solo con lo que ya está en Inputs
 python eof/Code/minuta_eof.py --regenerar-vision       # rehace el borrador de visión
 python eof/Code/minuta_eof.py --sin-presentacion       # solo HTML y Excel
-python eof/Code/minuta_eof.py --via-excel              # cortafuego: navegador (planillas) y Lanzador_IPC.xlsm (TPM)
+python eof/Code/minuta_eof.py --via-excel              # descarga con Lanzador_IPC.xlsm (automático con cortafuego)
 python eof/Code/minuta_eof.py --bajar-raw              # deja en Inputs/raw todas las planillas desde 2018
 ```

@@ -17,12 +17,12 @@ individuales (anónimas) desde 2001, así que con ella se recrea todo lo que ant
 
 Uso:
     import microdatos_eee as M
-    base = M.Microdatos()            # lee la BASE más nueva de Inputs/raw (la baja si falta y hay internet)
+    base = M.Microdatos()            # lee la BASE más nueva de Inputs/raw (la baja minuta_eee.py)
     base.resumen(base.ultimo)        # DataFrame como la hoja Resumen del BCCh
 """
-import io
 import re
 import time
+import urllib.parse
 import warnings
 from pathlib import Path
 
@@ -32,9 +32,6 @@ import pandas as pd
 import datos_eee as D
 
 URL_ENCUESTAS = "https://www.bcentral.cl/areas/encuestas-economicas"
-URL_DOCS = "https://www.bcentral.cl/documents/33528/8767472/"          # carpeta de la BASE EEE
-URL_TPM = ("https://si3.bcentral.cl/Siete/ES/Siete/Cuadro/CAP_TASA_INTERES/MN_TASA_INTERES_09/TPM_C1/T12"
-           "?cbFrecuencia=DAILY&cbCalculo=NONE&cbFechaBase=&cbFechaDiaria={anio}")
 ARCHIVO_TPM = D.INPUTS / "tpm_efectiva.csv"
 PATRON_BASE = re.compile(r"base[ _+-]*eee[ _+-]*(\d{2})(\d{4})", re.I)
 MES_EN = {m: i + 1 for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep",
@@ -116,7 +113,7 @@ def cuantil(x, q, col):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# ARCHIVO BASE EEE: buscar, descargar y leer
+# ARCHIVO BASE EEE: buscar y leer (la baja descarga_bcch.py)
 # ─────────────────────────────────────────────────────────────────────────────
 
 def nombre_base(per):
@@ -138,43 +135,19 @@ def bases_locales():
     return dict(sorted(out.items()))
 
 
-def descargar(periodo=None):
-    """Baja con Playwright la BASE EEE publicada (siempre trae la última encuesta). Devuelve la ruta."""
-    from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=1) as hilo:    # Playwright síncrono no corre dentro del loop de Spyder
-        return hilo.submit(_descargar, periodo).result()
-
-
-def _descargar(periodo):
-    from playwright.sync_api import sync_playwright
-    D.RAW.mkdir(parents=True, exist_ok=True)
-    with sync_playwright() as p:
-        nav = D._abrir_navegador(p)
-        pag = nav.new_context(accept_downloads=True, user_agent=D.UA).new_page()
-        pag.goto(URL_ENCUESTAS, wait_until="networkidle", timeout=90_000)
-        links = [h for h in pag.eval_on_selector_all("a[href*='/documents/']", "els => els.map(e => e.href)")
-                 if periodo_de(h.replace("+", " ")) is not None]
-        if periodo is not None:
-            links = [h for h in links if periodo_de(h.replace("+", " ")) == periodo] or \
-                    [f"{URL_DOCS}BASE+EEE+{periodo.month:02d}{periodo.year}.xlsx"]
-        if not links:
-            raise RuntimeError("No encontré el link 'BASE EEE' en la página de encuestas económicas.")
-        url = links[0]
-        per = periodo_de(url.replace("+", " "))
-        destino = D.RAW / nombre_base(per)
-        if destino.exists():
-            nav.close()
-            return destino
-        with pag.expect_download(timeout=120_000) as d:
-            pag.evaluate("""(u) => { const a = document.createElement('a'); a.href = u; a.download = '';
-                document.body.appendChild(a); a.click(); a.remove(); }""", url)
-        d.value.save_as(destino)
-        nav.close()
-    if destino.stat().st_size < 100_000:
-        destino.unlink()
-        raise RuntimeError("El sitio del BCCh entregó una página de bloqueo en vez de la BASE EEE.")
-    print(f"  ok -> Inputs/raw/{destino.name}")
-    return destino
+def por_bajar(enlaces):
+    """[(enlace, destino)] de la BASE EEE más nueva publicada, si falta en Inputs/raw (trae todos los meses anteriores)."""
+    bases = {}
+    for h in enlaces:
+        per = periodo_de(urllib.parse.unquote_plus(h))
+        if per is not None:
+            bases.setdefault(per, h)
+    if not bases:
+        print("  aviso: la página del BCCh no trae el enlace de la BASE EEE.")
+        return []
+    ult = max(bases)
+    print(f"  Última BASE EEE publicada: {ult.month:02d}-{ult.year}")
+    return [] if ult in bases_locales() else [(bases[ult], D.RAW / nombre_base(ult))]
 
 
 def _fecha(s):
@@ -223,47 +196,9 @@ def _leer_cache_tpm():
     return pd.Series(dtype=float)
 
 
-def _bajar_tpm(anios):
-    from playwright.sync_api import sync_playwright
-    meses = {m[:3]: i + 1 for i, m in enumerate(D.MESES)}
-    datos = {}
-    with sync_playwright() as p:
-        nav = D._abrir_navegador(p)
-        pag = nav.new_context(user_agent=D.UA).new_page()
-        for anio in anios:
-            pag.goto(URL_TPM.format(anio=anio), wait_until="networkidle", timeout=90_000)
-            t = pd.read_html(io.StringIO(pag.content()), decimal=",", thousands=".")[0]
-            fila = t[t.iloc[:, 1].astype(str).str.contains("política monetaria", case=False)].iloc[0]
-            for k, v in fila.iloc[2:].items():
-                m = re.match(r"^(\d{2})\.([A-Za-z]{3})\.(\d{4})$", str(k))
-                if m and pd.notna(v):
-                    datos[pd.Timestamp(int(m.group(3)), meses[D._sin_tildes(m.group(2)).lower()],
-                                       int(m.group(1)))] = float(v)
-        nav.close()
-    return pd.Series(datos, dtype=float).sort_index()
-
-
-def tpm_efectiva(desde=2002, actualizar=True):
-    """TPM diaria (%). Usa Inputs/tpm_efectiva.csv y baja del BDE solo los años que faltan y el actual.
-    Si no hay internet, se queda con lo guardado."""
-    s = _leer_cache_tpm()
-    if actualizar:
-        hoy = pd.Timestamp.today().normalize()
-        tiene = set(s.index.year) if len(s) else set()
-        anios = [a for a in range(desde, hoy.year + 1) if a not in tiene]
-        if len(s) and s.index.max() < hoy - pd.Timedelta(days=1):
-            anios += list(range(s.index.max().year, hoy.year + 1))     # completar el año en curso
-        if anios:
-            try:
-                nuevo = _bajar_tpm(sorted(set(anios)))
-                if len(nuevo):
-                    s = pd.concat([s[~s.index.isin(nuevo.index)], nuevo]).sort_index()
-                    ARCHIVO_TPM.parent.mkdir(parents=True, exist_ok=True)
-                    s.rename("TPM").to_csv(ARCHIVO_TPM, index_label="fecha")
-            except Exception as e:  # noqa: BLE001 - sin internet: se usa lo guardado
-                print(f"  aviso: no pude actualizar la TPM desde el BDE ({type(e).__name__}); "
-                      f"uso Inputs/tpm_efectiva.csv" + (f" (hasta {s.index.max():%d-%m-%Y})" if len(s) else ""))
-    return s
+def tpm_efectiva():
+    """TPM diaria (%) de Inputs/tpm_efectiva.csv (la actualiza la descarga: descarga_bcch.py)."""
+    return _leer_cache_tpm()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -271,16 +206,12 @@ def tpm_efectiva(desde=2002, actualizar=True):
 # ─────────────────────────────────────────────────────────────────────────────
 
 class Microdatos:
-    def __init__(self, path=None, descargar_si_falta=True, periodo=None):
+    def __init__(self, path=None, periodo=None):
         if path is None:
             locales = bases_locales()
-            if (periodo is not None and periodo not in locales and descargar_si_falta) or \
-                    (not locales and descargar_si_falta):
-                path = descargar(periodo)
-            elif not locales:
-                raise FileNotFoundError("No hay ninguna 'BASE EEE <MMAAAA>.xlsx' en Inputs/raw.")
-            else:
-                path = locales[periodo] if periodo in locales else list(locales.values())[-1]
+            if not locales:
+                raise FileNotFoundError("No hay ninguna 'BASE EEE <MMAAAA>.xlsx' en Inputs/raw (correr minuta_eee.py).")
+            path = locales[periodo] if periodo in locales else list(locales.values())[-1]
         self.path = Path(path)
         self.b = leer_base(self.path)
         self.meses = sorted(self.b["per"].unique())

@@ -8,10 +8,15 @@ Option Explicit
 '   ActualizarMinutaIPC       minuta_ipc\Code\minuta_ipc.py         (datos del INE del día 8 y la minuta)
 '   ActualizarProyeccionIPC   proyeccion_ipc\Code\proyeccion_ipc.py (modelos y nowcast)
 '   ActualizarMinutaENE       ene\Code\minuta_ene.py                (Encuesta Nacional de Empleo, INE)
+'   ActualizarMinutaEOF       eof\Code\minuta_eof.py                (Encuesta de Operadores Financieros, BCCh)
+'   ActualizarMinutaEEE       eee\Code\minuta_eee.py                (Encuesta de Expectativas Económicas, BCCh)
 ' También lo usa remuneraciones\Code\minuta_remuneraciones.py (cortafuego: descarga del INE y pegado en IRL_Base.xlsx)
 ' y chartpack_expectativas\Code\build_chartpack.py (series del BDE y GSCPI; pegado en Chartpack_Expectativas.xlsx).
 ' Y ene\Code\minuta_ene.py (Minuta ENE: descarga del INE y pegado en Base_ENE.xlsx; macro ActualizarMinutaENE).
 ' Y inflacion\Code\actualizar_senda_ipc_tpm.py (solo descarga del BDE; el pegado en Senda IPC y TPM.xlsx lo hace Python).
+'
+' El sitio www.bcentral.cl no entrega archivos a Excel (responde una página de bloqueo), solo a un navegador: las filas
+' EDGE y EDGE_PAGINA del manifiesto (EOF y EEE) las baja Edge o Chrome oculto, manejado por esta macro.
 '
 ' Cada una:
 '   1. Descarga con Excel (MSXML2.XMLHTTP) todo lo que lista <proyecto>\Inputs\descargas_macro.csv (lo escribe el
@@ -54,6 +59,14 @@ End Sub
 
 Public Sub ActualizarMinutaENE()
     Actualizar "ene", "minuta_ene.py", "", ""
+End Sub
+
+Public Sub ActualizarMinutaEOF()
+    Actualizar "eof", "minuta_eof.py", "", ""
+End Sub
+
+Public Sub ActualizarMinutaEEE()
+    Actualizar "eee", "minuta_eee.py", "", ""
 End Sub
 
 ' La llama Python (--via-excel): sin ventanas ni preguntas; devuelve los mensajes.
@@ -140,7 +153,7 @@ Private Function DescargarTodo(ByVal carpeta As String) As String
     Dim url As String, destino As String, tipo As String, fecha As String
     Dim usuario As String, clave As String
     Dim nIne As Long, okIne As Long, nBde As Long, okBde As Long, nSup As Long, okSup As Long
-    Dim nArc As Long, okArc As Long, auth As String
+    Dim nArc As Long, okArc As Long, nNav As Long, okNav As Long, auth As String
     Dim tiendaCaida As String, tienda As String, archivo As String
 
     If Len(Dir(carpeta & "\" & MANIFIESTO)) = 0 Then
@@ -191,6 +204,9 @@ Private Function DescargarTodo(ByVal carpeta As String) As String
             Case "ARCHIVO"                              ' cualquier archivo (sin revisar que sea un .xlsx)
                 nArc = nArc + 1
                 If Descargar(url, destino, False) Then okArc = okArc + 1
+            Case "EDGE", "EDGE_PAGINA"                  ' Banco Central: planilla o página con los enlaces
+                nNav = nNav + 1
+                If DescargarConNavegador(url, destino, tipo = "EDGE_PAGINA") Then okNav = okNav + 1
             Case "SUPER"
                 nSup = nSup + 1
                 archivo = Mid(destino, InStrRev(destino, "\") + 1)
@@ -219,6 +235,7 @@ Siguiente:
                         "BDE: " & okBde & " de " & nBde & " series.")
     End If
     If nArc > 0 Then DescargarTodo = DescargarTodo & vbCrLf & "Otros archivos: " & okArc & " de " & nArc & "."
+    If nNav > 0 Then DescargarTodo = DescargarTodo & vbCrLf & "Banco Central (Edge): " & okNav & " de " & nNav & "."
     If nSup > 0 Then DescargarTodo = DescargarTodo & vbCrLf & "Supermercados: " & okSup & " de " & nSup & " páginas."
 End Function
 
@@ -248,6 +265,117 @@ Private Function Descargar(ByVal url As String, ByVal destino As String, ByVal e
     Exit Function
 Fallo:
     Descargar = False
+End Function
+
+' Banco Central: Edge (o Chrome) oculto. No abre ventanas ni pide nada.
+Private Function DescargarConNavegador(ByVal url As String, ByVal destino As String, ByVal esPagina As Boolean) As Boolean
+    Dim candidatos As Variant, c As Variant
+    candidatos = Array(Environ("ProgramFiles(x86)") & "\Microsoft\Edge\Application\msedge.exe", _
+                       Environ("ProgramFiles") & "\Microsoft\Edge\Application\msedge.exe", _
+                       Environ("LOCALAPPDATA") & "\Microsoft\Edge\Application\msedge.exe", _
+                       Environ("ProgramFiles") & "\Google\Chrome\Application\chrome.exe", _
+                       Environ("ProgramFiles(x86)") & "\Google\Chrome\Application\chrome.exe", _
+                       Environ("LOCALAPPDATA") & "\Google\Chrome\Application\chrome.exe")
+    For Each c In candidatos
+        If Len(Dir(CStr(c))) > 0 Then
+            If ConNavegador(CStr(c), url, destino, esPagina) Then
+                DescargarConNavegador = True
+                Exit Function
+            End If
+        End If
+    Next c
+End Function
+
+Private Function ConNavegador(ByVal exe As String, ByVal url As String, ByVal destino As String, _
+                              ByVal esPagina As Boolean) As Boolean
+    Const ESPERA As Long = 60                       ' segundos como máximo
+    Dim fso As Object, sh As Object, proceso As Object, f As Object, archivo As Object
+    Dim perfil As String, bajada As String, pagina As String, cmd As String
+    Dim limite As Date, tamano As Double, antes As Double, listo As String
+
+    On Error GoTo Fin
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    Set sh = CreateObject("WScript.Shell")
+    ' perfil temporal con su propia carpeta de descargas: no toca el Edge abierto ni la carpeta Descargas
+    perfil = fso.GetSpecialFolder(2).Path & "\bcch_" & fso.GetBaseName(fso.GetTempName)
+    bajada = perfil & "\bajada"
+    pagina = perfil & "\pagina.html"
+    CrearCarpeta perfil & "\Default"
+    CrearCarpeta bajada
+    CrearCarpeta fso.GetParentFolderName(destino)
+    Set f = fso.CreateTextFile(perfil & "\Default\Preferences", True, False)
+    f.Write "{""download"":{""default_directory"":""" & TextoJSON(bajada) & _
+            """,""prompt_for_download"":false,""directory_upgrade"":true}}"
+    f.Close
+
+    cmd = """" & exe & """ --headless=new --disable-gpu --no-first-run --no-default-browser-check" & _
+          " --user-data-dir=""" & perfil & """"
+    limite = Now + ESPERA / 86400#
+    If esPagina Then
+        cmd = "cmd /c """ & cmd & " --virtual-time-budget=20000 --dump-dom """ & url & """ > """ & pagina & """"""
+        sh.Run cmd, 0, False
+        Do While Now < limite And listo = ""
+            Pausa
+            If PaginaCompleta(pagina) Then listo = pagina
+        Loop
+    Else
+        Set proceso = sh.Exec(cmd & " """ & url & """")
+        antes = -1
+        Do While Now < limite And listo = ""
+            Pausa
+            For Each archivo In fso.GetFolder(bajada).Files
+                If LCase(Left(fso.GetExtensionName(archivo.Name), 3)) = "xls" Then
+                    tamano = archivo.Size
+                    If tamano > 10000 And tamano = antes Then listo = archivo.Path
+                    antes = tamano
+                End If
+            Next archivo
+        Loop
+    End If
+    If listo <> "" Then
+        fso.CopyFile listo, destino, True
+        ConNavegador = True
+    End If
+Fin:
+    On Error Resume Next
+    If Not proceso Is Nothing Then
+        If proceso.Status = 0 Then proceso.Terminate
+        Pausa
+    End If
+    fso.DeleteFolder perfil, True
+    On Error GoTo 0
+End Function
+
+Private Sub Pausa()
+    DoEvents
+    Application.Wait Now + 1 / 86400#
+End Sub
+
+Private Function PaginaCompleta(ByVal ruta As String) As Boolean
+    Dim texto As String
+    On Error GoTo Fin                               ' mientras Edge la escribe puede estar bloqueada
+    If Len(Dir(ruta)) = 0 Then Exit Function
+    If FileLen(ruta) = 0 Then Exit Function
+    texto = LeerUTF8(ruta)
+    PaginaCompleta = InStr(texto, "/documents/") > 0 And InStr(1, texto, "</html>", vbTextCompare) > 0
+Fin:
+End Function
+
+Private Function TextoJSON(ByVal texto As String) As String
+    ' barras y tildes de la ruta, en ASCII
+    Dim i As Long, c As String, n As Long
+    For i = 1 To Len(texto)
+        c = Mid(texto, i, 1)
+        n = AscW(c)
+        If n < 0 Then n = n + 65536
+        If c = "\" Or c = """" Then
+            TextoJSON = TextoJSON & "\" & c
+        ElseIf n < 32 Or n > 126 Then
+            TextoJSON = TextoJSON & "\u" & Right("0000" & Hex(n), 4)
+        Else
+            TextoJSON = TextoJSON & c
+        End If
+    Next i
 End Function
 
 ' ------------------------------------------------------------------------------------------------------

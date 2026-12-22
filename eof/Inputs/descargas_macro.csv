@@ -1,0 +1,4 @@
+tipo;url;archivo
+EDGE_PAGINA;https://www.bcentral.cl/encuestas-economicas/resultados-anteriores-eof;Inputs\BCCh\pagina_1.html
+EDGE_PAGINA;https://www.bcentral.cl/areas/encuestas-economicas;Inputs\BCCh\pagina_2.html
+ARCHIVO;https://si3.bcentral.cl/Siete/ES/Siete/Cuadro/CAP_TASA_INTERES/MN_TASA_INTERES_09/TPM_C1/T12?cbFrecuencia=DAILY&cbCalculo=NONE&cbFechaBase=&cbFechaDiaria=2026;Inputs\BCCh\tpm_2026.html

@@ -11,6 +11,8 @@ from pathlib import Path
 
 MES = None              # p. ej. "2026-10" para una encuesta en particular; None = la última
 SIN_DESCARGA = False    # True: usar la BASE EEE que ya está en Inputs/raw (o en Descargas)
+VIA_EXCEL = False       # True: descargar con Lanzador_IPC.xlsm; se activa solo si Python no tiene internet (cortafuego)
 
-sys.argv = ["minuta_eee.py"] + (["--mes", MES] if MES else []) + (["--sin-descarga"] if SIN_DESCARGA else [])
+sys.argv = (["minuta_eee.py"] + (["--mes", MES] if MES else []) + (["--sin-descarga"] if SIN_DESCARGA else [])
+            + (["--via-excel"] if VIA_EXCEL else []))
 runpy.run_path(str(Path(__file__).resolve().parent / "Code" / "minuta_eee.py"), run_name="__main__")

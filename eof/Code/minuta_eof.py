@@ -14,8 +14,7 @@ Ejecutar (no hay que editar nada):
     python minuta_eof.py --regenerar-vision       # rehace el borrador de visión
 
 Requisitos (una vez):
-    python -m pip install pandas openpyxl xlsxwriter numpy lxml playwright python-pptx
-    python -m playwright install chromium   # en Windows, si falta, usa Microsoft Edge
+    python -m pip install pandas openpyxl xlsxwriter numpy lxml python-pptx
 """
 import argparse
 import html
@@ -589,36 +588,26 @@ def excel(m, destino):
 # PRINCIPAL
 # ─────────────────────────────────────────────────────────────────────────────
 
-def obtener_datos(descargar=True, via_excel=False, todas=False):
-    """Actualiza la historia (planillas EOF) y la TPM. Si Python no tiene internet: planillas con el navegador y
-    TPM con Excel (Lanzador_IPC.xlsm); si nada resulta, se usa lo guardado en Inputs/."""
-    import cortafuego_eof as C
-    n = C.barrer_descargas()
+def obtener_datos(descargar=True, via_excel=False, todas=False, desde_macro=False):
+    """Actualiza la historia (planillas EOF) y la TPM; con cortafuego, a través de Lanzador_IPC.xlsm (descarga_bcch.py).
+    Si nada resulta, se usa lo guardado en Inputs/."""
+    import descarga_bcch as B
+
+    def destino(nombre):
+        c = D.reconocer(nombre)
+        return D.RAW / D.nombre_archivo(*c) if c else None
+
+    n = B.recoger_descargas(destino)
     if n:
         print(f">> {n} planilla(s) EOF recogidas de Descargas -> Inputs/raw")
     if descargar:
-        print(">> Planillas de la EOF (BCCh)")
+        print(">> Planillas de la EOF (BCCh) y TPM efectiva (BDE)")
         ya = D.encuestas_en_historia()
-        try:
-            if via_excel:
-                raise ConnectionError("--via-excel: las planillas no se pueden bajar con Excel, van por el navegador")
-            D.descargar(ya, todas)
-        except Exception as e:  # noqa: BLE001 - cortafuego o sin Playwright: navegador predeterminado
-            print(f"  Python no descargó ({(str(e).splitlines() or [type(e).__name__])[0][:120]}). Sigo con el navegador:")
-            C.descargar_con_navegador(ya, todas)
+        B.descargar(D.BASE, Path(__file__).name, [D.URL_EOF, D.URL_ENCUESTAS], lambda h: D.por_bajar(h, ya, todas),
+                    D.ARCHIVO_TPM, 2009, via_excel=via_excel, reusar=desde_macro)
     k = D.actualizar_historia()
     if k:
         print(f"  {k} encuesta(s) nueva(s) en la historia")
-    if descargar:
-        print(">> TPM efectiva (BDE)")
-        try:
-            if via_excel:
-                raise ConnectionError("--via-excel")
-            D.actualizar_tpm()
-        except Exception as e:  # noqa: BLE001 - cortafuego: se baja con Excel si está el lanzador
-            motivo = str(e).splitlines()[0][:100] if str(e) else type(e).__name__
-            if not C.tpm_via_excel():
-                print(f"  aviso: no pude actualizar la TPM ({motivo}); uso Inputs/tpm_efectiva.csv")
     return D.Encuestas(), D.leer_tpm()
 
 
@@ -631,13 +620,16 @@ def main():
     ap.add_argument("--sin-presentacion", action="store_true", help="solo HTML y Excel (sin PPTX/PDF)")
     ap.add_argument("--bajar-raw", action="store_true", help="bajar a Inputs/raw todas las planillas desde 2018 (70 MB)")
     ap.add_argument("--via-excel", action="store_true",
-                    help="cortafuego: planillas con el navegador y TPM con Excel (Lanzador_IPC.xlsm)")
-    ap.add_argument("--desde-macro", action="store_true", help="(lo usa la macro) lee la TPM que bajó Excel")
+                    help="descargar con Lanzador_IPC.xlsm (se activa solo si Python no tiene internet)")
+    ap.add_argument("--desde-macro", action="store_true", help="(lo usa la macro) páginas y TPM ya bajadas")
+    ap.add_argument("--solo-descarga", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
     if args.desde_macro:
-        import cortafuego_eof as C
-        return C.desde_macro()
-    enc, tpm = obtener_datos(not args.sin_descarga, args.via_excel, args.bajar_raw)
+        import descarga_bcch as B
+        B.terminar_macro(D.BASE)
+        if args.solo_descarga:      # la macro solo tenía que bajar los archivos; la minuta sigue en el script que la llamó
+            return
+    enc, tpm = obtener_datos(not args.sin_descarga, args.via_excel, args.bajar_raw, args.desde_macro)
     act = enc.orden[-1]
     if args.encuesta:
         x = re.fullmatch(r"(20\d\d-\d\d)[-_ ]?(pre|post)", args.encuesta.strip(), re.I)

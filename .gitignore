@@ -241,10 +241,12 @@ minuta_ipc/Outputs/respaldo/
 
 # Minuta EEE: planillas descargadas del BCCh (se regeneran con eee/Code/minuta_eee.py)
 eee/Inputs/raw/
+eee/Inputs/BCCh/
+eee/Outputs/temporal/
 
 # Minuta EOF: planillas del BCCh, descarga de la macro y temporales (se regeneran con eof/Code/minuta_eof.py)
 eof/Inputs/raw/
-eof/Inputs/BDE/
+eof/Inputs/BCCh/
 eof/Outputs/temporal/
 
 # Minuta de Remuneraciones: descargas del INE, figuras y temporales del cortafuego (se regeneran con

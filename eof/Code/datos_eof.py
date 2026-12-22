@@ -8,7 +8,7 @@ No publica microdatos, pero cada planilla "EOF RESULTADOS Pre|Post RPM <mes> <a�
 - hoja Distribución: número de respuestas en cada nivel (exacto; IPC en 0,1 pp, TPM en 25 pb, tasas en 5 pb, $5);
 - hoja EOF Evolución: medianas de todas las encuestas desde diciembre de 2009.
 
-Este módulo descarga las planillas (Inputs/raw), las lee y guarda la historia en dos archivos chicos, de modo que
+Este módulo lee las planillas de Inputs/raw (las baja descarga_bcch.py) y guarda la historia en dos archivos chicos, de modo que
 en cada corrida solo se baja lo nuevo:
     Inputs/historia_resumen.csv         mediana, deciles y N por encuesta y pregunta (Pre/Post RPM desde 2018)
     Inputs/historia_distribuciones.csv  respuestas por nivel (Pre/Post RPM desde 2018)
@@ -18,8 +18,6 @@ IMPORTANTE para comparar Pre y Post: "Próxima RPM", "1 RPM adelante" o "Mes act
 encuestas (la próxima reunión de la Pre RPM de octubre es octubre; la de la Post RPM es diciembre). Por eso la
 comparación se hace por fecha de la reunión y por mes del IPC, no por la posición de la pregunta (ver comparar()).
 """
-import io
-import os
 import re
 import time
 import unicodedata
@@ -38,17 +36,11 @@ H_RESUMEN = INPUTS / "historia_resumen.csv"
 H_DIST = INPUTS / "historia_distribuciones.csv"
 H_MEDIANAS = INPUTS / "historia_medianas.csv"
 ARCHIVO_TPM = INPUTS / "tpm_efectiva.csv"
-CATALOGO = INPUTS / "planillas_eof.csv"      # enlace directo de cada planilla publicada (para bajarlas con el navegador)
 
 MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
          "septiembre", "octubre", "noviembre", "diciembre"]
 URL_ENCUESTAS = "https://www.bcentral.cl/areas/encuestas-economicas"
 URL_EOF = "https://www.bcentral.cl/encuestas-economicas/resultados-anteriores-eof"
-URL_TPM = ("https://si3.bcentral.cl/Siete/ES/Siete/Cuadro/CAP_TASA_INTERES/MN_TASA_INTERES_09/TPM_C1/T12"
-           "?cbFrecuencia=DAILY&cbCalculo=NONE&cbFechaBase=&cbFechaDiaria={anio}")
-UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-      "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36")
-
 SECCIONES = {1: "Inflación (variaciones del IPC, %)", 2: "Tasa de Política Monetaria (%)",
              3: "Tasas de renta fija a 14 días (%)", 4: "Tipo de cambio ($ por US$)"}
 # clave -> sección. ipc_m0..m2 y tpm_r0..r4 llevan fecha propia (columna "objetivo")
@@ -110,7 +102,7 @@ def mes_corto(per):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# ARCHIVOS: nombre, descarga
+# ARCHIVOS: nombre y qué falta bajar
 # ─────────────────────────────────────────────────────────────────────────────
 
 # planillas publicadas con otro mes en el nombre (su título interno dice Post RPM Julio 2019)
@@ -139,92 +131,27 @@ def nombre_archivo(per, tipo):
     return f"EOF RESULTADOS {tipo} RPM {nombre_rpm(per).capitalize()}.xlsx"
 
 
-def _abrir_navegador(p):
-    args = ["--disable-blink-features=AutomationControlled"]
-    opciones = []
-    ruta = os.environ.get("CHROMIUM_PATH", "/opt/pw-browsers/chromium")
-    if Path(ruta).exists():
-        opciones.append({"executable_path": ruta})
-    opciones += [{}, {"channel": "msedge"}, {"channel": "chrome"}]
-    ultimo = None
-    for kw in opciones:
-        try:
-            return p.chromium.launch(args=args, **kw)
-        except Exception as e:  # noqa: BLE001 - se prueba el siguiente navegador
-            ultimo = e
-    raise RuntimeError(f"No pude abrir un navegador (python -m playwright install chromium): {ultimo}")
-
-
-def leer_catalogo():
-    """{(rpm, tipo): enlace} de las planillas publicadas la última vez que se pudo leer la página del BCCh."""
-    if not CATALOGO.exists():
-        return {}
-    t = pd.read_csv(CATALOGO, sep=";", dtype=str)
-    return {(pd.Period(r, "M"), x): u for r, x, u in zip(t["rpm"], t["tipo"], t["enlace"])}
-
-
 def en_raw():
     """Encuestas cuya planilla está en Inputs/raw."""
     return {c for c in (reconocer(f.name) for f in RAW.glob("*.xls*") if not f.name.startswith("~$")) if c}
 
 
-def por_bajar(publicadas, ya_estan, todas=False):
-    """Planillas que faltan en Inputs/raw: las nuevas (no están en la historia) y siempre las dos últimas, que son las
-    que compara la minuta. Las demás ya vienen leídas en Inputs/historia_*.csv; todas=True las baja igual."""
+def por_bajar(enlaces, ya_estan, todas=False):
+    """[(enlace, destino)] de las planillas que faltan en Inputs/raw: las nuevas (no están en la historia) y siempre las
+    dos últimas, que son las que compara la minuta. Las demás ya vienen leídas en Inputs/historia_*.csv; todas=True las
+    baja igual."""
+    publicadas = {}
+    for h in enlaces:
+        partes = urllib.parse.urlparse(h).path.split("/")
+        c = reconocer(partes[4]) if len(partes) > 4 else None
+        if c:
+            publicadas.setdefault(c, h)
     orden = sorted(publicadas, key=lambda c: (c[0], c[1] == "Post"))
+    if orden:
+        print(f"  {len(orden)} planillas Pre/Post RPM publicadas; la última, {nombre_enc(orden[-1])}")
     tengo = en_raw()
-    return [c for c in orden if c not in tengo and (todas or c not in ya_estan or c in orden[-2:])]
-
-
-def descargar(ya_estan=(), todas=False):
-    """Baja a Inputs/raw las planillas Pre/Post RPM que falten (ver por_bajar). Devuelve cuántas bajó. (El sitio del BCCh solo entrega archivos a un navegador: se usa Playwright.)"""
-    from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=1) as hilo:    # Playwright síncrono no corre dentro del loop de Spyder
-        return hilo.submit(_descargar, set(ya_estan), todas).result()
-
-
-def _descargar(ya_estan, todas):
-    from playwright.sync_api import sync_playwright
-    RAW.mkdir(parents=True, exist_ok=True)
-    n = 0
-    with sync_playwright() as p:
-        nav = _abrir_navegador(p)
-        pag = nav.new_context(accept_downloads=True, user_agent=UA).new_page()
-        links = {}
-        for url in (URL_EOF, URL_ENCUESTAS):       # la última puede estar solo en la página principal
-            pag.goto(url, wait_until="networkidle", timeout=90_000)
-            for h in pag.eval_on_selector_all("a[href*='/documents/']", "els => els.map(e => e.href)"):
-                partes = urllib.parse.urlparse(h).path.split("/")
-                c = reconocer(partes[4]) if len(partes) > 4 else None
-                if c:
-                    links.setdefault(c, h)
-        if not links:
-            nav.close()
-            raise RuntimeError("No encontré planillas de la EOF en la página del BCCh (¿bloqueo del sitio?).")
-        links = {**leer_catalogo(), **links}
-        pd.DataFrame([(str(p_), t, links[p_, t]) for p_, t in sorted(links)], columns=["rpm", "tipo", "enlace"]
-                     ).to_csv(CATALOGO, sep=";", index=False)
-        faltan = por_bajar(links, ya_estan, todas)
-        print(f"  {len(links)} planillas Pre/Post RPM publicadas, {len(en_raw())} en Inputs/raw, {len(faltan)} por descargar")
-        for per, tipo in faltan:
-            h = links[per, tipo]
-            destino = RAW / nombre_archivo(per, tipo)
-            try:
-                with pag.expect_download(timeout=60_000) as d:
-                    pag.evaluate("""(u) => { const a = document.createElement('a'); a.href = u; a.download = '';
-                        document.body.appendChild(a); a.click(); a.remove(); }""", h)
-                d.value.save_as(destino)
-                if destino.stat().st_size < 10_000:
-                    destino.unlink()
-                    print(f"    bloqueada: {destino.name}")
-                    continue
-                n += 1
-                print(f"    ok: {destino.name}")
-            except Exception as e:  # noqa: BLE001 - se informa y se sigue con la siguiente
-                print(f"    error: {destino.name} ({str(e).splitlines()[0][:100]})")
-            time.sleep(0.5)
-        nav.close()
-    return n
+    return [(publicadas[c], RAW / nombre_archivo(*c)) for c in orden
+            if c not in tengo and (todas or c not in ya_estan or c in orden[-2:])]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -683,45 +610,6 @@ def leer_tpm():
     if not ARCHIVO_TPM.exists():
         return pd.Series(dtype=float)
     return pd.read_csv(ARCHIVO_TPM, index_col=0, parse_dates=True).iloc[:, 0].dropna().sort_index()
-
-
-def guardar_tpm(nuevo):
-    s = leer_tpm()
-    s = pd.concat([s[~s.index.isin(nuevo.index)], nuevo]).sort_index()
-    ARCHIVO_TPM.parent.mkdir(parents=True, exist_ok=True)
-    s.rename("TPM").to_csv(ARCHIVO_TPM, index_label="fecha")
-    return s
-
-
-def _bajar_tpm(anios):
-    from playwright.sync_api import sync_playwright
-    meses = {m[:3]: i + 1 for i, m in enumerate(MESES)}
-    datos = {}
-    with sync_playwright() as p:
-        nav = _abrir_navegador(p)
-        pag = nav.new_context(user_agent=UA).new_page()
-        for anio in anios:
-            pag.goto(URL_TPM.format(anio=anio), wait_until="networkidle", timeout=90_000)
-            t = pd.read_html(io.StringIO(pag.content()), decimal=",", thousands=".")[0]
-            fila = t[t.iloc[:, 1].astype(str).str.contains("política monetaria", case=False)].iloc[0]
-            for k, v in fila.iloc[2:].items():
-                m = re.match(r"^(\d{2})\.([A-Za-z]{3})\.(\d{4})$", str(k))
-                if m and pd.notna(v):
-                    datos[pd.Timestamp(int(m.group(3)), meses[m.group(2).lower()], int(m.group(1)))] = float(v)
-        nav.close()
-    return pd.Series(datos, dtype=float).sort_index()
-
-
-def actualizar_tpm():
-    """Completa Inputs/tpm_efectiva.csv con la web del BDE. Lanza excepción si no hay internet."""
-    from concurrent.futures import ThreadPoolExecutor
-    s, hoy = leer_tpm(), pd.Timestamp.today().normalize()
-    if len(s) and s.index.max() >= hoy - pd.Timedelta(days=1):
-        return s
-    desde = s.index.max().year if len(s) else 2009
-    with ThreadPoolExecutor(max_workers=1) as hilo:
-        nuevo = hilo.submit(_bajar_tpm, list(range(desde, hoy.year + 1))).result()
-    return guardar_tpm(nuevo) if len(nuevo) else s
 
 
 def decision(tpm, fecha_rpm):

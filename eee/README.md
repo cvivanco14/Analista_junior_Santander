@@ -26,8 +26,8 @@ editarlo y volver a correr el script; la presentación y el HTML usan el texto e
 
 | Carpeta | Contenido |
 |---|---|
-| (raíz) | `run_minuta_eee.py`: lanzador (F5 en Spyder / VS Code). `run_descarga_eee.py`: descarga por el navegador (cortafuego). |
-| `Code/` | `microdatos_eee.py` (BASE EEE: descarga, medianas, deciles, distribuciones, evolución, % sobre umbrales y TPM efectiva), `vision_eee.py` (texto de visión), `presentacion_eee.py` (PPTX/PDF Santander), `minuta_eee.py` (corre todo: HTML, Excel y presentación), `descarga_navegador.py`, `datos_eee.py` (utilidades y lectura de las planillas antiguas) y `minuta_eee.css`. |
+| (raíz) | `run_minuta_eee.py`: lanzador (F5 en Spyder / VS Code). |
+| `Code/` | `microdatos_eee.py` (BASE EEE: medianas, deciles, distribuciones, evolución, % sobre umbrales y TPM efectiva), `vision_eee.py` (texto de visión), `presentacion_eee.py` (PPTX/PDF Santander), `minuta_eee.py` (corre todo: HTML, Excel y presentación), `descarga_bcch.py` (descarga y cortafuego; mismo archivo que en `eof/Code`), `datos_eee.py` (utilidades y lectura de las planillas antiguas) y `minuta_eee.css`. |
 | `Inputs/` | `raw/` BASE EEE (no se sube a GitHub), `tpm_efectiva.csv` (TPM diaria del BDE; se actualiza sola) y `vision_AAAA-MM.txt`. |
 | `Outputs/` | `Presentación_EEE_<mes>_<año>.pptx/.pdf/_datos.xlsx`, `Minuta_EEE_AAAA-MM.html` y `Datos_EEE_AAAA-MM.xlsx`. |
 
@@ -47,26 +47,30 @@ editarlo y volver a correr el script; la presentación y el HTML usan el texto e
 - `formato_graficos.py` se busca como en IMCE/IPEC (00_Administrativos\Manual de Estilo, OneDrive/SharePoint,
   iCloud o `FORMATO_GRAFICOS_DIR`). El PDF sale con PowerPoint (Windows/Mac) o LibreOffice.
 
-## Cortafuego (Python sin internet)
+## Descarga
 
-El sitio del BCCh (Incapsula) solo entrega archivos a un navegador real. Si Python no puede descargar:
+**Cortafuego (Python sin internet).** Se activa solo, sin clics ni ventanas, con el mismo `Lanzador_IPC.xlsm` de la
+Minuta IPC (`VIA_EXCEL = True` o `--via-excel` lo fuerza):
 
-1. Correr `run_descarga_eee.py` (F5): abre la BASE EEE en el navegador predeterminado, espera a que llegue a
-   Descargas y la deja en `Inputs/raw`. Si el navegador pregunta, elegir "Mantener"/"Guardar".
-   También sirve bajarla a mano desde la página de encuestas económicas: se recoge sola de Descargas.
-2. Correr `run_minuta_eee.py` con `SIN_DESCARGA = True`.
+1. El script escribe `Inputs/descargas_macro.csv`, abre el lanzador en un Excel oculto y la macro baja lo de esa lista.
+2. El sitio del Banco Central, a diferencia del INE, no le entrega archivos a Excel (responde una página de bloqueo). Por
+   eso, para la BASE EEE, la macro usa Edge oculto (o Chrome), con un perfil temporal que no toca el Edge abierto ni la carpeta
+   Descargas. La TPM la baja Excel directo del BDE.
+3. Son dos pasadas: primero la página de encuestas, donde se lee el enlace de lo recién publicado, y luego las planillas.
+4. Lo que no llegue con la macro lo pide Python con el mismo Edge oculto. Si nada resulta, se usa lo guardado en `Inputs/`.
 
-`run_minuta_eee.py` hace lo mismo solo cuando falla la descarga con Python, y siempre recoge de Descargas lo
-que haya.
+**Una sola vez:** importar la versión nueva de `minuta_ipc/Code/LanzadorIPC.bas` en `Lanzador_IPC.xlsm` (Alt+F11, quitar el
+módulo LanzadorIPC anterior, *Archivo* → *Importar archivo…*, guardar). También se puede correr desde el lanzador con la
+macro `ActualizarMinutaEEE`.
 
 ## Uso
 
 ```bash
-python -m pip install pandas openpyxl numpy playwright lxml
-python -m playwright install chromium     # en Windows, si falta, usa Microsoft Edge
+python -m pip install pandas openpyxl numpy lxml          # y Edge o Chrome instalado
 python eee/Code/minuta_eee.py                 # última encuesta vs la anterior
 python eee/Code/minuta_eee.py --mes 2026-10   # una encuesta en particular
 python eee/Code/minuta_eee.py --sin-descarga  # solo con la BASE EEE de Inputs/raw
+python eee/Code/minuta_eee.py --via-excel     # descarga con Lanzador_IPC.xlsm (automático con cortafuego)
 python eee/Code/minuta_eee.py --regenerar-vision   # rehace el borrador de visión
 python eee/Code/minuta_eee.py --sin-presentacion   # solo HTML
 ```
