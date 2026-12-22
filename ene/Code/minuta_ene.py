@@ -41,7 +41,6 @@ if str(CODE) not in sys.path:
     sys.path.insert(0, str(CODE))
 import base_ene as be  # noqa: E402
 import datos_ene as de  # noqa: E402
-import desestacionalizacion_ene as dx  # noqa: E402
 from datos_ene import MESES, MESES_CORTOS, RAMAS, SERVICIOS, etiqueta_trimestre  # noqa: E402
 
 PROYECTO = CODE.parent
@@ -205,20 +204,73 @@ def _formato_en(raiz, profundidad=6):
     return None
 
 
-def _importar_formato():
-    """formato_graficos (Manual de Estilo) o None si no se encuentra (entonces no se arma la presentación)."""
+def _carpeta_formato():
+    """Carpeta del Manual de Estilo (formato_graficos.py y desestacionalizacion_x13.py) o None."""
     candidatos = [Path(os.environ["FORMATO_GRAFICOS_DIR"])] if os.environ.get("FORMATO_GRAFICOS_DIR") else []
     for p in [CODE, *CODE.parents]:
         candidatos += [p / m for m in MANUALES_ESTILO] + [p / "formato"]
     carpeta = next((c for c in candidatos if (c / "formato_graficos.py").is_file()), None)
     if carpeta is None:
         carpeta = next((c for c in map(_formato_en, _raices_sincronizadas()) if c), None)
+    if carpeta is not None and str(carpeta) not in sys.path:
+        sys.path.insert(0, str(carpeta))
+    return carpeta
+
+
+def _importar_formato():
+    """formato_graficos (Manual de Estilo) o None si no se encuentra (entonces no se arma la presentación)."""
+    carpeta = _carpeta_formato()
     if carpeta is None:
         return None
-    sys.path.insert(0, str(carpeta))
     import formato_graficos
     print(f"  Formato: {carpeta / 'formato_graficos.py'} (versión {getattr(formato_graficos, 'VERSION', '?')})")
     return formato_graficos
+
+
+def _importar_desestacionalizacion():
+    """desestacionalizacion_x13.py (módulo común de desestacionalización, junto a formato_graficos.py) o None."""
+    carpeta = _carpeta_formato()
+    if carpeta is None or not (carpeta / "desestacionalizacion_x13.py").is_file():
+        return None
+    import desestacionalizacion_x13
+    print(f"  Desestacionalización: {carpeta / 'desestacionalizacion_x13.py'} "
+          f"(versión {getattr(desestacionalizacion_x13, 'VERSION', '?')})")
+    return desestacionalizacion_x13
+
+
+# Series que la minuta desestacionaliza (el INE no las publica SA): (columna nueva en SA, hoja, columna original).
+# Van en la hoja SA de Base_ENE.xlsx a continuación de las del INE (desde la columna R).
+SERIES_X13 = [("Tasa de participación SA (X-13)", "Indicadores", "Tasa de participación"),
+              ("Tasa de ocupación SA (X-13)", "Indicadores", "Tasa de ocupación")]
+
+
+def agregar_sa(datos):
+    """Agrega a datos['SA'] las columnas de SERIES_X13 con el módulo común desestacionalizacion_x13.py
+    (X-13 con calendario chileno del trimestre móvil). Devuelve el texto para el Léeme ('' si no se pudo)."""
+    dx = _importar_desestacionalizacion()
+    if dx is None:
+        print("  ⚠️ No encontré desestacionalizacion_x13.py junto a formato_graficos.py (Manual de Estilo): no se "
+              "actualizan las columnas X-13 de la hoja SA.")
+        return ""
+    x13 = dx.buscar_x13([INPUTS, *sorted(PROYECTO.parent.glob("*/Inputs"))])
+    if not x13:
+        print("  ⚠️ No encontré X-13ARIMA-SEATS (pip install x13binary, x13as.exe en Inputs\\X13\\ o variable "
+              "X13PATH): no se actualizan las columnas X-13 de la hoja SA.")
+        return ""
+    fin = max(datos[h].dropna(how="all").index.max() for _, h, _ in SERIES_X13)
+    tabla = dx.calendario(max(dx.ANIO_FIN, fin.year + 2))
+    textos = []
+    for nueva, hoja, col in SERIES_X13:
+        sa, metodo = dx.desestacionalizar(datos[hoja][col], trimestre_movil=True, x13=x13, tabla=tabla)
+        if sa is None:
+            print(f"  ⚠️ {col}: {metodo}; la columna queda vacía.")
+            sa = pd.Series(np.nan, index=datos[hoja].index)
+        datos["SA"][nueva] = sa.reindex(datos["SA"].index)
+        textos.append(f"{nueva}: {metodo}")
+        print(f"  ✅ {nueva}: {metodo}")
+    return ("Columnas X-13 de la hoja SA (desde R; calculadas por la minuta con desestacionalizacion_x13.py del "
+            "Manual de Estilo, no por el INE): " + "; ".join(textos) + ". Regresores del trimestre móvil: días "
+            "hábiles, Semana Santa, Fiestas Patrias y d_esc (Calendario_Chile.xlsx, junto al módulo).")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -924,6 +976,8 @@ class Minuta:
         f1 = f"<b>La tasa de desocupación nacional se ubicó en {pct(tasa)} en el trimestre {self.trim}</b>"
         if self.expectativa is not None:
             f1 += f", {comparar_esperado(tasa, self.expectativa)} lo esperado por el mercado ({pct(self.expectativa)}),"
+        else:
+            f1 += ","
         f1 += (f" {verbo(d_tasa, f'{num(abs(d_tasa))} pp por sobre', f'{num(abs(d_tasa))} pp por debajo de', 'igual a')} "
                f"la de igual trimestre de {self.a12.year} ({pct(tasa_ant)}). En términos desestacionalizados, la tasa "
                f"llegó a {pct(self.v(SA, 'Tasa de desocupación SA'))} "
@@ -1435,5 +1489,5 @@ if __name__ == "__main__":
     if args.expectativa is None:
         print("  Aviso: sin --expectativa (EXPECTATIVA en run_minuta_ene.py); el flash no compara con el mercado.")
     print("  Desestacionalización X-13 (calendario chileno): tasas de participación y de ocupación")
-    texto_x13 = dx.agregar_sa(datos)
+    texto_x13 = agregar_sa(datos)
     Minuta(datos, expectativa=args.expectativa, texto_x13=texto_x13).construir(desde_macro=args.desde_macro)

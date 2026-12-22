@@ -9,7 +9,6 @@ del flash y el Excel de trabajo `Base_ENE.xlsx` (datos + fórmulas).
 | `run_minuta_ene.py` | Lanzador (F5 en Spyder): corre `Code/minuta_ene.py`. Arriba: `EXPECTATIVA`, `SIN_DESCARGA`, `VIA_EXCEL`. |
 | `Code/datos_ene.py` | URLs del INE, descarga y lectura de los tabulados (una hoja por tema, columnas con nombre claro). |
 | `Code/base_ene.py` | Arma `Base_ENE.xlsx`: hojas de datos y hojas de cálculo con fórmulas de Excel. |
-| `Code/desestacionalizacion_ene.py` | X-13ARIMA-SEATS con calendario chileno de las tasas de participación y de ocupación (hoja SA, desde la columna R) y `Inputs/Calendario_Chile.xlsx`. |
 | `Code/minuta_ene.py` | Textos, flash, cuadros, figuras, documento, presentación, respaldos y cortafuego. |
 | `Inputs/` | Archivos del INE (`*.xlsx`), `descargas_macro.csv` (cortafuego), `vision_flash.txt` y `Figuras/`. |
 | `Outputs/` | `Minuta_ENE_<trim>_<año>.pdf`, `Presentación_ENE_<trim>_<año>.pptx/.pdf/_datos.xlsx`, `Flash_ENE_<trim>_<año>.txt` y `Base_ENE.xlsx`. Al correr, los anteriores pasan a `Outputs/<año>/` con la fecha al inicio del nombre (`AAAAMMDD_...`). |
@@ -56,13 +55,12 @@ lista `HOJAS_PROPIAS` en `minuta_ene.py`). Si le pones color a una pestaña (p. 
 Lo mismo con el cortafuego: la macro solo pega las hojas permitidas.
 
 **Tasas de participación y de ocupación SA (hoja `SA`, columnas R y S)**: el INE no las publica
-desestacionalizadas; la minuta las ajusta con X-13ARIMA-SEATS (`desestacionalizacion_ene.py`): transformación y
-ARIMA automáticos, outliers AO/LS/TC y regresores de calendario chileno del trimestre móvil (días hábiles y
-Semana Santa, desviados de su promedio mensual; X-13 los deja si mejoran el modelo). El mismo procedimiento
-aplicado a la tasa de desocupación reproduce la serie SA del INE con diferencias de a lo más 0,17 pp. Los
-feriados y días hábiles por mes (2009-2028) están en `Inputs/Calendario_Chile.xlsx` (hoja `Feriados`, editable:
-agrega feriados especiales y se usan en la corrida siguiente; `Dias_habiles` con fórmulas DIAS.LAB). X-13 se
-busca en `X13PATH`, `Inputs/X13/` (o el de `minuta_ipc/Inputs/X13/`) y el paquete `x13binary`.
+desestacionalizadas; la minuta las ajusta con el módulo común `desestacionalizacion_x13.py` (junto a
+`formato_graficos.py`: `formato/` o el Manual de Estilo), con X-13ARIMA-SEATS y calendario chileno del trimestre
+móvil (días hábiles, Semana Santa, Fiestas Patrias y `d_esc`, sumados en los 3 meses y desviados de su promedio
+mensual; X-13 los deja si mejoran el modelo). El mismo procedimiento aplicado a la tasa de desocupación reproduce
+la serie SA del INE con diferencias de a lo más 0,17 pp. El calendario es `Calendario_Chile.xlsx`, junto al
+módulo (ver `formato/README.md`). Las series que se desestacionalizan están en `SERIES_X13` de `minuta_ene.py`.
 
 El script reescribe solo sus hojas y columnas: tus hojas propias (gráficos internos) y lo que agregues a la
 derecha se conservan. Si el libro tiene gráficos guardados por Excel, se actualiza con Excel (xlwings).

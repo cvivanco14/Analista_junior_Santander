@@ -369,8 +369,8 @@ def leeme(lb, t, fuente_sa=""):
                        "ocupados, desocupados, fuera de la FT y tasas.",
         "SA": "Cifras con ajuste estacional del INE: tasa de desocupación oficial y ajustada; FT, ocupados y "
               "desocupados ajustados. Desde la columna R: tasas de participación y de ocupación desestacionalizadas "
-              "por la Minuta (X-13ARIMA-SEATS con calendario chileno, Inputs/Calendario_Chile.xlsx); el INE no las "
-              "publica.",
+              "por la Minuta (X-13ARIMA-SEATS con calendario chileno: desestacionalizacion_x13.py y Calendario_Chile.xlsx "
+              "del Manual de Estilo); el INE no las publica.",
         "Categoria": "Ocupados según categoría en la ocupación (CISE-93), desde 2010.",
         "Categoria_CISO": "Ocupados según situación en la ocupación (CISO-18), desde 2020 (incluye contratistas "
                           "dependientes).",
