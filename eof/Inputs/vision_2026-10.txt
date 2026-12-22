@@ -1,0 +1,16 @@
+# Visión Minuta EOF: Pre vs Post RPM de octubre 2026
+# Encuesta más nueva al generar el borrador: Pre RPM diciembre 2026
+# Borrador generado desde los datos. Editar libremente: un párrafo por bloque, título antes
+# de ':'. La minuta usa este archivo tal como quede (volver a correr el script).
+
+Comunicado y TPM: En la reunión de octubre el Banco Central mantuvo la TPM en 4,50%, como esperaba la mediana de la encuesta previa. Los operadores leyeron el comunicado como contractivo (hawkish): sesgo mediano de 8 en una escala donde 0 es dovish, 5 neutral y 10 hawkish (5 tras la RPM de septiembre; el nivel más alto desde enero de 2025). Para la reunión de diciembre la mediana se mantiene en 4,50%, pero la proporción que espera una TPM sobre 4,50% pasa de 9,7% a 24,6%. A 12 y 24 meses la mediana sigue en 4,50%.
+
+Inflación: La inflación esperada a 12 meses baja a 3,4% desde 3,7% y a 24 meses se mantiene en 3,2%, sobre la meta de 3%. A dos años, 61,5% de los operadores espera más de 3% (66,1% antes de la reunión). En el margen, el IPC de noviembre baja a 0,4% desde 0,5% y el IPC de diciembre baja a 0,0% desde 0,1%. Entre ambas encuestas también se conoció el IPC de octubre, así que el ajuste no responde solo a la reunión.
+
+Tasas: El BTP a 5 años esperado a 14 días baja a 5,55% desde 5,75% y el BTP a 10 años baja a 5,90% desde 6,025%; en UF, el BTU a 5 años baja a 2,30% desde 2,35% y el BTU a 10 años baja a 2,60% desde 2,70%. La compensación inflacionaria implícita a 5 años (diferencia de medianas) pasa de 3,40% a 3,25%: la mayor parte de la baja de la tasa nominal viene de ahí.
+
+Tipo de cambio: El dólar esperado a 7 días baja a $970 desde $980, con un rango entre deciles de $960 a $980 en la encuesta posterior.
+
+Después de octubre: En la encuesta Pre RPM de diciembre la TPM esperada a 12 meses sube a 4,75% desde 4,50%, la inflación a 12 meses baja a 3,2% desde 3,4% y el dólar a 7 días sube a $1.030 desde $970. El Banco Central subió la TPM a 4,75% en esa reunión, que solo anticipaba 30,0% de los operadores (mediana: 4,50%).
+
+En síntesis: El tono más duro vino acompañado de menor inflación esperada a 12 meses y tasas largas más bajas, lo que es coherente con un mensaje creíble. El punto pendiente es el horizonte de política: a dos años la mediana está en 3,2%, sobre la meta. Con la TPM ya en 4,75%, la mediana a 12 meses de la última encuesta (4,75%) queda igual a la tasa vigente; la Post RPM de diciembre mostrará si el mercado incorpora movimientos adicionales.

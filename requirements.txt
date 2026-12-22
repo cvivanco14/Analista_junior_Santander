@@ -1,5 +1,6 @@
 pandas
 openpyxl
+xlsxwriter
 xlrd
 matplotlib
 playwright
