@@ -1,17 +1,17 @@
 # -*- coding: utf-8 -*-
 r"""
-Minuta EOF (Encuesta de Operadores Financieros, Banco Central de Chile): Pre RPM vs Post RPM
-============================================================================================
-Compara la encuesta previa y la posterior a una Reunión de Política Monetaria y genera:
-    Outputs/Minuta_EOF_<AAAA-MM>.html                       minuta (mismo diseño de la Minuta EEE)
-    Outputs/Datos_EOF_<AAAA-MM>.xlsx                        Excel con la comparación (fórmulas) y la historia
-    Outputs/Presentación_EOF_<mes>_<año>.pptx/.pdf/_datos   presentación formato Santander
+Minuta EOF (Encuesta de Operadores Financieros, Banco Central de Chile): encuesta actual vs la anterior
+=======================================================================================================
+Compara la última encuesta publicada (Pre o Post RPM) con la inmediatamente anterior y genera:
+    Outputs/Minuta_EOF_<AAAA-MM>_<Pre|Post>.html            minuta (mismo diseño de la Minuta EEE)
+    Outputs/Datos_EOF_<AAAA-MM>_<Pre|Post>.xlsx             Excel con la comparación (fórmulas) y la historia
+    Outputs/Presentación_EOF_<Pre|Post>_RPM_<mes>_<año>.*   presentación formato Santander
 
 Ejecutar (no hay que editar nada):
-    python minuta_eof.py                    # última RPM con las dos encuestas publicadas
-    python minuta_eof.py --rpm 2026-09      # una reunión en particular
-    python minuta_eof.py --sin-descarga     # solo con lo que ya está en Inputs
-    python minuta_eof.py --regenerar-vision # rehace el borrador de visión
+    python minuta_eof.py                          # última encuesta vs la anterior
+    python minuta_eof.py --encuesta 2026-10-Post  # una encuesta en particular vs la que la precede
+    python minuta_eof.py --sin-descarga           # solo con lo que ya está en Inputs
+    python minuta_eof.py --regenerar-vision       # rehace el borrador de visión
 
 Requisitos (una vez):
     python -m pip install pandas openpyxl xlsxwriter numpy lxml playwright python-pptx
@@ -19,6 +19,7 @@ Requisitos (una vez):
 """
 import argparse
 import html
+import re
 import sys
 from pathlib import Path
 
@@ -39,32 +40,41 @@ CSS = Path(__file__).resolve().parent / "minuta_eof.css"
 # ─────────────────────────────────────────────────────────────────────────────
 
 class Minuta:
-    """Todo lo que usan la visión, el HTML, el Excel y la presentación."""
+    """Todo lo que usan la visión, el HTML, el Excel y la presentación: encuesta actual vs la anterior."""
 
-    def __init__(self, enc, per, tpm):
-        self.enc, self.per, self.tpm_ef = enc, per, tpm
-        self.pre, self.post = (per, "Pre"), (per, "Post")
-        nueva = enc.orden[-1]
-        # la encuesta más nueva solo se agrega si se analiza la última RPM completa (no en minutas históricas)
-        self.ult = nueva if per == enc.pares()[-1] and nueva[0] > per else None
-        self.fecha_max = enc.fechas[self.ult or self.post]
-        self.comp = D.comparar(enc, self.pre, self.post, *([self.ult] if self.ult else []))
-        if "med_2" not in self.comp:
-            self.comp = self.comp.assign(med_2=np.nan, clave_2=np.nan)
-        self.decision = D.decision(tpm, enc.fecha_rpm(per))
-        self.dec_ult = D.decision(tpm, enc.fecha_rpm(self.ult[0])) if self.ult and self.ult[1] == "Pre" else None
-        # TPM vigente al cerrar la Post RPM: referencia para "sobre" y "bajo"
-        s = tpm[tpm.index <= enc.fechas[self.post]]
-        self.tpm = float(s.iloc[-1]) if len(s) else enc.valor(self.pre, "tpm_r0")
-        # próxima reunión que está en las dos encuestas (la siguiente a la analizada)
-        com = self.comp[self.comp["id"].str.startswith("tpm_20") & self.comp["med_0"].notna() & self.comp["med_1"].notna()]
+    def __init__(self, enc, act, tpm):
+        """act: (RPM, 'Pre'|'Post'). La anterior es la publicada justo antes, sea Pre o Post."""
+        self.enc, self.act, self.ant, self.tpm_ef = enc, act, enc.anterior(act), tpm
+        self.n_act, self.n_ant = D.nombre_enc(self.act), D.nombre_enc(self.ant)
+        self.c_act, self.c_ant = D.nombre_enc(self.act, True), D.nombre_enc(self.ant, True)
+        self.archivo = f"{act[0]}_{act[1]}"
+        self.fecha_max = enc.fechas[act]
+        self.comp = D.comparar(enc, self.ant, self.act)
+        # reunión de la encuesta: en una Post ya ocurrió (está entre ambas encuestas); en una Pre viene después
+        self.es_post = act[1] == "Post"
+        self.decision = D.decision(tpm, enc.fecha_rpm(act[0]))
+        # último comunicado evaluado (solo se pregunta en la Post) y última reunión con Pre y Post
+        posts = [e for e in enc.orden if e[1] == "Post" and enc.fechas[e] <= self.fecha_max]
+        self.post = posts[-1] if posts else None
+        self.c_post = D.nombre_enc(self.post, True) if posts else ""
+        self.per = max((q for q in enc.pares() if enc.fechas[(q, "Post")] <= self.fecha_max), default=None)
+        # TPM vigente al cerrar la encuesta actual: referencia para "sobre" y "bajo"
+        s = tpm[tpm.index <= self.fecha_max]
+        self.tpm = float(s.iloc[-1]) if len(s) else enc.valor(act, "tpm_r0")
+        # próxima reunión que está en las dos encuestas
+        com = self.comunes("tpm_20")
         self.prox = pd.Period(com["id"].iloc[0][4:], "M") if len(com) else None
         self.prox_claves = (com["clave_0"].iloc[0], com["clave_1"].iloc[0]) if len(com) else None
-        # IPC conocido entre ambas encuestas: el primer mes que pregunta la Pre y ya no pregunta la Post
-        a, b = (enc.resumen(e).at["ipc_m0", "objetivo"].to_period("M") for e in (self.pre, self.post))
+        # IPC conocido entre ambas encuestas: el primer mes que pregunta la anterior y ya no pregunta la actual
+        a, b = (enc.resumen(e).at["ipc_m0", "objetivo"].to_period("M") for e in (self.ant, self.act))
         self.ipc_entre = a if b > a else None
-        self.avisos = D.revisar(enc, [e for e in (self.pre, self.post, self.ult) if e])
-        self.tc_repetido = [e for e, k, _ in self.avisos if k == "tc" and e[0] == per]
+        self.avisos = D.revisar(enc, [self.ant, self.act])
+        self.tc_repetido = [e for e, k, _ in self.avisos if k == "tc"]
+
+    def comunes(self, prefijo):
+        """Preguntas con fecha ('ipc_20', 'tpm_20') que están en las dos encuestas."""
+        c = self.comp
+        return c[c["id"].str.startswith(prefijo) & c["med_0"].notna() & c["med_1"].notna()]
 
     def fecha_txt(self, e):
         f = self.enc.fechas[e]
@@ -107,9 +117,9 @@ def barras(et, series, colores=("ant", "act"), alto=95):
 
 
 def tarjeta_dist(m, titulo, ca, cb):
-    et, p = D.agrupar([m.enc.dist(m.pre, ca), m.enc.dist(m.post, cb)], cb)
-    return (f'<div class="card"><div class="card-label">{esc(titulo)} · Mediana: {valor(m.enc.valor(m.pre, ca), ca)} → '
-            f'{valor(m.enc.valor(m.post, cb), cb)}</div>{barras(et, p)}</div>')
+    et, p = D.agrupar([m.enc.dist(m.ant, ca), m.enc.dist(m.act, cb)], cb)
+    return (f'<div class="card"><div class="card-label">{esc(titulo)} · Mediana: {valor(m.enc.valor(m.ant, ca), ca)} → '
+            f'{valor(m.enc.valor(m.act, cb), cb)}</div>{barras(et, p)}</div>')
 
 
 def lineas(series, alto=190, ancho=560, meta=None, dec=1):
@@ -145,31 +155,29 @@ def lineas(series, alto=190, ancho=560, meta=None, dec=1):
 
 
 def tabla_comp(m, secciones=(1, 2, 3, 4)):
-    """Tabla Pre vs Post (y la última encuesta, si la hay)."""
-    u = m.ult is not None
-    n_col = 8 + u
+    """Tabla con todas las preguntas: encuesta anterior vs actual."""
     trs = []
     for s in secciones:
-        trs.append(f'<tr class="sec-row"><td colspan="{n_col}">{esc(D.SECCIONES[s])}</td></tr>')
+        trs.append(f'<tr class="sec-row"><td colspan="8">{esc(D.SECCIONES[s])}</td></tr>')
         for _, f in m.comp[m.comp["num"] == s].iterrows():
-            c = next(x for x in (f["clave_1"], f["clave_0"], f["clave_2"]) if isinstance(x, str))
+            c = f["clave_1"] if isinstance(f["clave_1"], str) else f["clave_0"]
             rango = [("—" if pd.isna(f[f"d1_{i}"]) else f'{valor(f[f"d1_{i}"], c)} – {valor(f[f"d9_{i}"], c)}') for i in (0, 1)]
             ns = [("—" if pd.isna(f[f"n_{i}"]) else int(f[f"n_{i}"])) for i in (0, 1)]
             trs.append(f'<tr><td>{esc(f["nombre"])}</td><td class="d">{valor(f["med_0"], c)}</td>'
                        f'<td class="v">{valor(f["med_1"], c)}</td><td>{pildora(f["med_1"] - f["med_0"], c)}</td>'
                        f'<td class="d">{rango[0]}</td><td class="d">{rango[1]}</td><td class="d">{ns[0]}</td>'
-                       f'<td class="d">{ns[1]}</td>' + (f'<td class="v">{valor(f["med_2"], c)}</td>' if u else "") + "</tr>")
-    cu = f"<th>{m.ult[1]} {D.mes_corto(m.ult[0])}</th>" if u else ""
-    return (f'<table class="dt"><thead><tr><th>Variable</th><th>Pre</th><th>Post</th><th>Cambio</th><th>D1–D9 Pre</th>'
-            f'<th>D1–D9 Post</th><th>N Pre</th><th>N Post</th>{cu}</tr></thead><tbody>{"".join(trs)}</tbody></table>')
+                       f'<td class="d">{ns[1]}</td></tr>')
+    return (f'<table class="dt"><thead><tr><th>Variable</th><th>{m.c_ant}</th><th>{m.c_act}</th><th>Cambio</th>'
+            f'<th>D1–D9 anterior</th><th>D1–D9 actual</th><th>N ant.</th><th>N act.</th></tr></thead>'
+            f'<tbody>{"".join(trs)}</tbody></table>')
 
 
 def tarjetas(m):
     claves = [("tpm_12", "TPM 12 meses"), ("ipc_12", "Inflación 12 meses"), ("ipc_24", "Inflación 24 meses"),
               ("btp5", "BTP 5 años"), ("btp10", "BTP 10 años"), ("tc_7", "Dólar 7 días")]
-    datos = [(n, m.pre, c, m.post, c) for c, n in claves]
+    datos = [(n, m.ant, c, m.act, c) for c, n in claves]
     if m.prox is not None:
-        datos.insert(0, (f"TPM RPM {D.mes_corto(m.prox)}", m.pre, m.prox_claves[0], m.post, m.prox_claves[1]))
+        datos.insert(0, (f"TPM RPM {D.mes_corto(m.prox)}", m.ant, m.prox_claves[0], m.act, m.prox_claves[1]))
     out = []
     for n, a, ca, b, cb in datos:
         x, y = m.enc.valor(a, ca), m.enc.valor(b, cb)
@@ -189,10 +197,10 @@ def tabla_umbrales(m):
     txt = {">": "sobre", ">=": "igual o sobre", "=": "igual a", "<": "bajo"}
     for c, n, us in grupos:
         for op, u in us:
-            a, b = m.enc.pct(m.pre, c, op, u), m.enc.pct(m.post, c, op, u)
+            a, b = m.enc.pct(m.ant, c, op, u), m.enc.pct(m.act, c, op, u)
             filas.append(f'<tr><td>{n}: {txt[op]} {num(u)}%</td><td class="d">{num(a)}%</td><td class="v">{num(b)}%</td>'
                          f'<td>{pildora(b - a, "ipc_12")}</td></tr>')
-    return ('<table class="dt"><thead><tr><th>% de respuestas</th><th>Pre</th><th>Post</th><th>Cambio</th></tr></thead>'
+    return ('<table class="dt"><thead><tr><th>% de respuestas</th><th>' + m.c_ant + '</th><th>' + m.c_act + '</th><th>Cambio</th></tr></thead>'
             f'<tbody>{"".join(filas)}</tbody></table>')
 
 
@@ -202,14 +210,14 @@ def tabla_reuniones(m):
     c = m.comp[(m.comp["num"] == 2) & m.comp["med_1"].notna()]
     for _, f in c.iterrows():
         def par(fn):
-            a = fn(m.pre, f["clave_0"]) if isinstance(f["clave_0"], str) else np.nan
-            b = fn(m.post, f["clave_1"])
+            a = fn(m.ant, f["clave_0"]) if isinstance(f["clave_0"], str) else np.nan
+            b = fn(m.act, f["clave_1"])
             return f'<td class="d">{num(a)}%</td><td class="v">{num(b)}%</td>'.replace("–%", "—")
         filas.append(f'<tr><td>{esc(f["nombre"])}</td><td class="d">{valor(f["med_0"], "tpm_r0")}</td>'
                      f'<td class="v">{valor(f["med_1"], "tpm_r0")}</td>{par(m.sobre_tpm)}{par(m.bajo_tpm)}</tr>')
     r = num(m.tpm, 2)
-    return (f'<table class="dt"><thead><tr><th>Horizonte</th><th>Mediana Pre</th><th>Mediana Post</th><th>Sobre {r}% Pre</th>'
-            f'<th>Sobre {r}% Post</th><th>Bajo {r}% Pre</th><th>Bajo {r}% Post</th></tr></thead>'
+    return (f'<table class="dt"><thead><tr><th>Horizonte</th><th>Mediana ant.</th><th>Mediana act.</th><th>Sobre {r}% ant.</th>'
+            f'<th>Sobre {r}% act.</th><th>Bajo {r}% ant.</th><th>Bajo {r}% act.</th></tr></thead>'
             f'<tbody>{"".join(filas)}</tbody></table>')
 
 
@@ -237,37 +245,36 @@ def sec(n, t):
 
 def documento(m, vision):
     E = m.enc
-    leyenda = ('<div class="legend"><span><i class="sw ant"></i>Pre RPM</span><span><i class="sw act"></i>Post RPM</span>'
+    leyenda = ('<div class="legend"><span><i class="sw ant"></i>' + m.c_ant + '</span><span><i class="sw act"></i>' + m.c_act + '</span>'
                '<span class="note">% de respuestas por tramo; extremos abiertos (≤ / ≥)</span></div>')
     vis = "<br><br>".join(f"<b>{esc(a)}.</b> {esc(b)}" if a else esc(b) for a, b in vision)
     avisos = "".join(f'<div class="note" style="margin-top:.5rem;">Ojo: {esc(t)}</div>' for _, k, t in m.avisos if k == "tc")
     h = lambda c, d="2010-01-01": E.serie(c, d, m.fecha_max)  # noqa: E731
-    ses = E.r[(E.r["clave"] == V.SESGO) & (E.r["rpm"] <= m.per)].set_index("fecha")["mediana"]
+    ses = E.r[(E.r["clave"] == V.SESGO) & (E.r["fecha"] <= m.fecha_max)].set_index("fecha")["mediana"]
     sesgo = ""
     if len(ses):
         dist = {int(d["valor"]): d["pct"] for d in E.dist(m.post, V.SESGO)}
         sesgo = (f'<div class="grid g2" style="margin-bottom:1rem;"><div class="card"><div class="card-label">Sesgo del comunicado · '
-                 f'Post RPM · mediana {num(E.valor(m.post, V.SESGO), 0)} (0 dovish, 5 neutral, 10 hawkish)</div>'
+                 f'{m.c_post} · mediana {num(E.valor(m.post, V.SESGO), 0)} (0 dovish, 5 neutral, 10 hawkish)</div>'
                  + barras([str(i) for i in range(11)], [np.array([dist.get(i, 0.0) for i in range(11)])], ("act",))
                  + '</div><div class="card"><div class="card-label">Mediana del sesgo por reunión</div>'
                  + lineas([("sesgo", "#B8001F", ses)], meta=5.0, dec=0) + "</div></div>")
     d_prox = (tarjeta_dist(m, f"TPM en la RPM de {D.nombre_rpm(m.prox)}", *m.prox_claves) if m.prox is not None else "")
-    ipc = m.comp[m.comp["id"].str.startswith("ipc_20") & m.comp["med_0"].notna() & m.comp["med_1"].notna()]
+    ipc = m.comunes("ipc_20")
     d_ipc = "".join(tarjeta_dist(m, f["nombre"], f["clave_0"], f["clave_1"]) for _, f in ipc.iterrows())
-    fija = [c for c in ("btp5", "btp10", "btu5", "btu10") if E.dist(m.post, c) and E.dist(m.pre, c)]
+    fija = [c for c in ("btp5", "btp10", "btu5", "btu10") if E.dist(m.act, c) and E.dist(m.ant, c)]
     d_fija = "".join(tarjeta_dist(m, D.NOMBRES[c], c, c) for c in fija)
-    tabs = [("resumen", "Resumen"), ("tpm", "Comunicado y TPM"), ("inflacion", "Inflación"), ("tasas", "Tasas y dólar"),
+    tabs = [("resumen", "Resumen"), ("tpm", "TPM y comunicado"), ("inflacion", "Inflación"), ("tasas", "Tasas y dólar"),
             ("rpm", "Reacción por RPM"), ("todas", "Todas las preguntas")]
     tabs_html = "".join(f'<div class="tab{" active" if i == 0 else ""}" onclick="showTab(\'{k}\',this)">{v}</div>'
                         for i, (k, v) in enumerate(tabs))
-    n_pre, n_post = (int(E.resumen(e)["n"].max()) for e in (m.pre, m.post))
-    ult = f"<br>Última publicada: <b>{m.ult[1]} RPM {D.nombre_rpm(m.ult[0])}</b>" if m.ult else ""
+    n_ant, n_act = (int(E.resumen(e)["n"].max()) for e in (m.ant, m.act))
     return f'''<!DOCTYPE html>
 <html lang="es">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>EOF Pre y Post RPM {D.nombre_rpm(m.per)}</title>
+<title>EOF {m.n_act} vs {m.n_ant}</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:ital,wght@0,300;0,400;0,500;1,300&family=Cormorant+Garamond:ital,wght@0,400;0,600;0,700;1,400;1,600&display=swap" rel="stylesheet">
 <style>{CSS.read_text(encoding="utf8")}</style>
 </head>
@@ -277,13 +284,13 @@ def documento(m, vision):
     <div>
       <div class="h-eyebrow">Estudios Económicos · Encuesta de Operadores Financieros (BCCh)</div>
       <h1>Operadores<br><em>Financieros</em></h1>
-      <div class="h-desc">Encuesta del Banco Central de Chile a operadores del mercado financiero, antes y después de cada Reunión de Política Monetaria. Esta minuta compara ambas.</div>
+      <div class="h-desc">Encuesta del Banco Central de Chile a operadores del mercado financiero, antes y después de cada Reunión de Política Monetaria. Esta minuta compara la última encuesta con la anterior.</div>
     </div>
     <div class="h-meta">
-      <div class="h-meta-item"><span class="h-meta-val">RPM {esc(D.nombre_rpm(m.per))}</span>
-        <span class="h-meta-label">Pre vs Post</span></div>
-      <div class="h-dates">Pre RPM: <b>{m.fecha_txt(m.pre)}</b> ({n_pre} respuestas)<br>
-        Post RPM: <b>{m.fecha_txt(m.post)}</b> ({n_post} respuestas){ult}</div>
+      <div class="h-meta-item"><span class="h-meta-val">{esc(m.n_act)}</span>
+        <span class="h-meta-label">vs {esc(m.n_ant)}</span></div>
+      <div class="h-dates">{m.c_act}: <b>{m.fecha_txt(m.act)}</b> ({n_act} respuestas)<br>
+        {m.c_ant}: <b>{m.fecha_txt(m.ant)}</b> ({n_ant} respuestas)</div>
     </div>
   </div>
 </header>
@@ -291,18 +298,18 @@ def documento(m, vision):
 <main>
 <div class="panel active" id="panel-resumen">
   {tarjetas(m)}
-  <div class="vision"><div class="insight"><div class="insight-title">Visión Estudios · RPM de {esc(D.nombre_rpm(m.per))}</div>
+  <div class="vision"><div class="insight"><div class="insight-title">Visión Estudios · {esc(m.n_act)}</div>
     <div class="insight-body">{vis}</div></div></div>
   {leyenda}
   <div class="grid g3">{d_prox}{tarjeta_dist(m, "Inflación a 12 meses", "ipc_12", "ipc_12")}{tarjeta_dist(m, "Inflación a 24 meses", "ipc_24", "ipc_24")}</div>
 </div>
 <div class="panel" id="panel-tpm">
-  {sec("01", "Cómo leyó el mercado el comunicado")}{sesgo}
-  {sec("02", "Tasa de Política Monetaria")}{leyenda}
+  {sec("01", "Tasa de Política Monetaria")}{leyenda}
   <div class="grid g3" style="margin-bottom:1rem;">{d_prox}{tarjeta_dist(m, "TPM en 12 meses", "tpm_12", "tpm_12")}{tarjeta_dist(m, "TPM en 24 meses", "tpm_24", "tpm_24")}</div>
-  <div class="card" style="margin-bottom:1rem;">{tabla_reuniones(m)}<div class="note">{num(m.tpm, 2)}%: TPM vigente al cerrar la Post RPM. La TPM se compara por fecha de reunión.</div></div>
+  <div class="card" style="margin-bottom:1rem;">{tabla_reuniones(m)}<div class="note">{num(m.tpm, 2)}%: TPM vigente al cerrar la encuesta actual. La TPM se compara por fecha de reunión.</div></div>
   <div class="card"><div class="card-label">TPM esperada (mediana) y efectiva</div>
     {lineas([("efectiva", "#1A1612", m.tpm_ef[(m.tpm_ef.index >= "2018-01-01")].resample("MS").last()), ("12 meses", "#B8001F", h("tpm_12", "2018-01-01")), ("24 meses", "#C9A84C", h("tpm_24", "2018-01-01"))], ancho=900, dec=2)}</div>
+  {sec("02", "Cómo leyó el mercado el último comunicado") + sesgo if sesgo else ""}
 </div>
 <div class="panel" id="panel-inflacion">
   {sec("03", "Inflación a 12 y 24 meses")}{leyenda}
@@ -319,7 +326,7 @@ def documento(m, vision):
 </div>
 <div class="panel" id="panel-rpm">
   {sec("07", "Cambio Post menos Pre en cada reunión")}
-  <div class="card">{tabla_reaccion(m)}<div class="note">Cambio de la mediana entre ambas encuestas (pp; pesos en el dólar). Recoge también los datos conocidos entre una y otra.</div></div>
+  <div class="card">{tabla_reaccion(m)}<div class="note">Historia: cambio de la mediana entre la Pre y la Post de cada reunión (pp; pesos en el dólar). Recoge también los datos conocidos entre una y otra.</div></div>
 </div>
 <div class="panel" id="panel-todas">
   {sec("08", "Todas las preguntas")}<div class="card">{tabla_comp(m)}
@@ -356,8 +363,7 @@ def excel(m, destino):
     import xlsxwriter
     from xlsxwriter.utility import xl_col_to_name as L
     E = m.enc
-    encs = [m.pre, m.post] + ([m.ult] if m.ult else [])
-    noms = [f"{t} RPM {D.mes_corto(p)}" for p, t in encs]
+    encs, noms = [m.ant, m.act], [m.c_ant, m.c_act]
     wb = xlsxwriter.Workbook(str(destino), {"nan_inf_to_errors": True})
     base = {"font_name": "Arial", "font_size": 10}
     F = {"txt": wb.add_format(base), "n1": wb.add_format({**base, "num_format": "0.0"}),
@@ -386,12 +392,12 @@ def excel(m, destino):
 
     # ---- Comparacion
     ws = hojas["Comparacion"]
-    ws.write(0, 0, f"EOF: Pre y Post RPM de {D.nombre_rpm(m.per)}", F["tit"])
-    cab = ["Variable", noms[0], noms[1], "Cambio (Post – Pre)"] + ([noms[2], f"Cambio ({noms[2]} – Post)"] if m.ult else []) \
-        + [f"{x} {n}" for n in noms[:2] for x in ("D1", "D9", "N")] + ["Rango D9–D1 Pre", "Rango D9–D1 Post"]
+    ws.write(0, 0, f"EOF: {m.n_act} vs {m.n_ant}", F["tit"])
+    cab = ["Variable", noms[0], noms[1], "Cambio (actual – anterior)"] \
+        + [f"{x} {n}" for n in noms[:2] for x in ("D1", "D9", "N")] + [f"Rango D9–D1 {n}" for n in noms]
     for j, t in enumerate(cab):
         ws.write(2, j, t, F["cab"])
-    r, u = 3, 2 if m.ult else 0
+    r = 3
     for s in D.SECCIONES:
         for j in range(len(cab)):
             ws.write(r, j, D.SECCIONES[s] if j == 0 else "", F["sec"])
@@ -407,14 +413,11 @@ def excel(m, destino):
                 v = "" if pd.isna(x) or pd.isna(y) else round(float(x - y), 6)
                 ws.write_formula(r, col, f'=IF(OR({a}{r + 1}="",{b}{r + 1}=""),"",{a}{r + 1}-{b}{r + 1})', fd, v)
             resta(3, "C", "B", f["med_1"], f["med_0"])
-            if m.ult:
-                w(ws, r, 4, f["med_2"], fn)
-                resta(5, "E", "C", f["med_2"], f["med_1"])
             for i in (0, 1):
                 for k, x in enumerate(("d1", "d9", "n")):
-                    w(ws, r, 4 + u + 3 * i + k, f[f"{x}_{i}"], F["n0"] if x == "n" else fn)
-                a, b = L(4 + u + 3 * i + 1), L(4 + u + 3 * i)
-                resta(10 + u + i, a, b, f[f"d9_{i}"], f[f"d1_{i}"])
+                    w(ws, r, 4 + 3 * i + k, f[f"{x}_{i}"], F["n0"] if x == "n" else fn)
+                a, b = L(4 + 3 * i + 1), L(4 + 3 * i)
+                resta(10 + i, a, b, f[f"d9_{i}"], f[f"d1_{i}"])
             r += 1
     ws.write(r + 1, 0, "Medianas y deciles en % (pesos en el tipo de cambio); cambios en pp. El IPC se compara por mes y la "
                        "TPM por fecha de la reunión. Celda vacía: la encuesta no pregunta por esa fecha.", F["nota"])
@@ -426,7 +429,7 @@ def excel(m, destino):
 
     # ---- Distribuciones: respuestas (dato) y % (fórmula)
     ws = hojas["Distribuciones"]
-    cab = ["Pregunta", "Nivel"] + [f"Respuestas {n}" for n in noms] + [f"% {n}" for n in noms] + ["Cambio Post – Pre (pp)"]
+    cab = ["Pregunta", "Nivel"] + [f"Respuestas {n}" for n in noms] + [f"% {n}" for n in noms] + ["Cambio actual – anterior (pp)"]
     for j, t in enumerate(cab):
         ws.write(0, j, t, F["cab"])
     k, r = len(encs), 1
@@ -435,7 +438,7 @@ def excel(m, destino):
               for i, e in enumerate(encs)]
         niv = sorted(set().union(*ds))
         ini, fin = r + 1, r + len(niv)
-        c = next(x for x in (f["clave_1"], f["clave_0"], f["clave_2"]) if isinstance(x, str))
+        c = f["clave_1"] if isinstance(f["clave_1"], str) else f["clave_0"]
         for v in niv:
             ws.write(r, 0, f["nombre"], F["txt"])
             w(ws, r, 1, v, F["n0"] if c.startswith("tc_") else F["n2"])
@@ -558,17 +561,16 @@ def excel(m, destino):
 
     # ---- Léeme
     ws = hojas["Léeme"]
-    ws.write(0, 0, f"Datos de la Minuta EOF: Pre y Post RPM de {D.nombre_rpm(m.per)}", F["tit"])
-    filas = [("Pre RPM", f"cerrada el {m.fecha_txt(m.pre)}"), ("Post RPM", f"cerrada el {m.fecha_txt(m.post)}")]
-    if m.ult:
-        filas.append(("Última publicada", f"{noms[2]}, cerrada el {m.fecha_txt(m.ult)}"))
-    filas += [("Comparacion", "Medianas y deciles de cada pregunta y cambio Post – Pre (fórmulas)."),
+    ws.write(0, 0, f"Datos de la Minuta EOF: {m.n_act} vs {m.n_ant}", F["tit"])
+    filas = [("Encuesta actual", f"{m.n_act}, cerrada el {m.fecha_txt(m.act)}"),
+             ("Encuesta anterior", f"{m.n_ant}, cerrada el {m.fecha_txt(m.ant)}")]
+    filas += [("Comparacion", "Medianas y deciles de cada pregunta y cambio actual – anterior (fórmulas)."),
               ("Distribuciones", "Respuestas por nivel (dato del BCCh) y % de respuestas (fórmulas)."),
               ("Reaccion_RPM", "Cambio Post – Pre en cada reunión desde 2018, sorpresa de TPM y sesgo del comunicado."),
               ("Medianas", "Medianas de todas las encuestas desde diciembre de 2009 y compensación inflacionaria implícita (BTP – BTU)."),
               ("Umbrales_IPC24", "Respuestas sobre/bajo umbrales de inflación a 24 meses (13 al 24), por encuesta desde 2018."),
               ("TPM", "TPM efectiva a fin de mes (Base de Datos Estadísticos, BCCh)."),
-              ("Comparabilidad", "“Próxima RPM” o “mes actual” cambian de fecha entre la Pre y la Post RPM: aquí la TPM se compara por "
+              ("Comparabilidad", "“Próxima RPM” o “mes actual” cambian de fecha de una encuesta a otra: aquí la TPM se compara por "
                                  "fecha de la reunión y el IPC por mes. Los horizontes a 12 y 24 meses se comparan tal como se preguntan.")]
     filas += [("Aviso", t) for _, _, t in m.avisos]
     for r, (a, b) in enumerate(filas, start=2):
@@ -618,11 +620,11 @@ def obtener_datos(descargar=True, via_excel=False):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Minuta EOF: Pre RPM vs Post RPM.")
-    ap.add_argument("--rpm", help="reunión AAAA-MM (por defecto, la última con Pre y Post publicadas)")
+    ap = argparse.ArgumentParser(description="Minuta EOF: última encuesta vs la anterior.")
+    ap.add_argument("--encuesta", help="AAAA-MM-Pre o AAAA-MM-Post (por defecto, la última publicada)")
     ap.add_argument("--sin-descarga", action="store_true", help="usar solo lo que ya está en Inputs")
     ap.add_argument("--regenerar-vision", action="store_true",
-                    help="reescribir Inputs/vision_<AAAA-MM>.txt con el borrador automático (pierde lo editado)")
+                    help="reescribir Inputs/vision_<AAAA-MM>_<Pre|Post>.txt con el borrador automático (pierde lo editado)")
     ap.add_argument("--sin-presentacion", action="store_true", help="solo HTML y Excel (sin PPTX/PDF)")
     ap.add_argument("--via-excel", action="store_true", help="cortafuego: la TPM se baja con Excel (Lanzador_IPC.xlsm)")
     ap.add_argument("--desde-macro", action="store_true", help="(lo usa la macro) lee la TPM que bajó Excel")
@@ -631,23 +633,24 @@ def main():
         import cortafuego_eof as C
         return C.desde_macro()
     enc, tpm = obtener_datos(not args.sin_descarga, args.via_excel)
-    pares = enc.pares()
-    per = pd.Period(args.rpm, "M") if args.rpm else pares[-1]
-    if per not in pares:
-        hay = [t for t in ("Pre", "Post") if enc.hay(per, t)]
-        sys.exit(f"No están las dos encuestas de la RPM de {D.nombre_rpm(per)} (publicada: {', '.join(hay) or 'ninguna'}). "
-                 f"La última completa es {D.nombre_rpm(pares[-1])}.")
-    m = Minuta(enc, per, tpm)
-    print(f">> EOF Pre vs Post RPM de {D.nombre_rpm(per)}" +
-          (f" (además, {m.ult[1]} RPM {D.nombre_rpm(m.ult[0])})" if m.ult else ""))
+    act = enc.orden[-1]
+    if args.encuesta:
+        x = re.fullmatch(r"(20\d\d-\d\d)[-_ ]?(pre|post)", args.encuesta.strip(), re.I)
+        if not x:
+            sys.exit("--encuesta va como 2026-12-Pre o 2026-10-Post.")
+        act = (pd.Period(x.group(1), "M"), x.group(2).capitalize())
+        if not enc.hay(*act) or enc.anterior(act) is None:
+            sys.exit(f"No está la {D.nombre_enc(act)} (o no hay una anterior). La última es la {D.nombre_enc(enc.orden[-1])}.")
+    m = Minuta(enc, act, tpm)
+    print(f">> EOF: {m.n_act} vs {m.n_ant}")
     for _, _, t in m.avisos:
         print(f"  aviso: {t}")
     vision = V.vision(m, regenerar=args.regenerar_vision)
     OUTPUTS.mkdir(parents=True, exist_ok=True)
-    salida = OUTPUTS / f"Minuta_EOF_{per}.html"
+    salida = OUTPUTS / f"Minuta_EOF_{m.archivo}.html"
     salida.write_text(documento(m, vision), encoding="utf8")
     print(f"✔ {salida}")
-    print(f"✔ {excel(m, OUTPUTS / f'Datos_EOF_{per}.xlsx')}")
+    print(f"✔ {excel(m, OUTPUTS / f'Datos_EOF_{m.archivo}.xlsx')}")
     if not args.sin_presentacion:
         print(">> Presentación formato Santander (PPTX y PDF)")
         import presentacion_eof as P

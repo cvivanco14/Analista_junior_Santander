@@ -3,10 +3,10 @@ r"""
 Presentación de la Minuta EOF en formato Santander (PPTX con gráficos nativos editables + PDF)
 ==============================================================================================
 Mismo formato que las minutas EEE, IMCE e IPEC (formato_graficos.py de 00_Administrativos\Manual de Estilo).
-Compara la encuesta previa y la posterior a una RPM: gris = Pre RPM, rojo = Post RPM.
+Compara la última encuesta con la anterior: gris = anterior, rojo = actual.
 
 La corre minuta_eof.py (no hay que llamarla aparte). Deja en Outputs/:
-    Presentación_EOF_<mes>_<año>.pptx, .pdf y _datos.xlsx (datos de cada gráfico)
+    Presentación_EOF_<Pre|Post>_RPM_<mes>_<año>.pptx, .pdf y _datos.xlsx (datos de cada gráfico)
 """
 import datetime as dt
 import os
@@ -76,14 +76,12 @@ class Presentacion:
     def __init__(self, m, vision, hoy=None):
         """m: Minuta (minuta_eof.py)."""
         self.m, self.E, self.vision = m, m.enc, vision
-        self.pre, self.post, self.ult = m.pre, m.post, m.ult
-        self.mes = D.MESES[m.per.month - 1]
-        self.c_pre, self.c_post = f"Pre RPM {D.mes_corto(m.per)}", f"Post RPM {D.mes_corto(m.per)}"
-        self.c_ult = f"{m.ult[1]} RPM {D.mes_corto(m.ult[0])}" if m.ult else None
+        self.ant, self.act = m.ant, m.act
+        self.c_ant, self.c_act = m.c_ant, m.c_act
         self.hoy = pd.Timestamp(hoy or dt.date.today())
         self.prs = fg.nueva_presentacion()
         self.n = 1
-        self.pie = f"Encuesta de Operadores Financieros, RPM de {D.nombre_rpm(m.per)}  |  {AUTOR}"
+        self.pie = f"Encuesta de Operadores Financieros, {m.n_act}  |  {AUTOR}"
         self.datos = {}
 
     # ---- maqueta
@@ -216,49 +214,49 @@ class Presentacion:
     # ---- datos
     def dist_df(self, cl_pre, cl_post, encs=None, nombres=None):
         """Distribuciones de las encuestas lado a lado, en los mismos tramos (% de respuestas)."""
-        encs = encs or [self.pre, self.post]
-        nombres = nombres or [self.c_pre, self.c_post]
+        encs = encs or [self.ant, self.act]
+        nombres = nombres or [self.c_ant, self.c_act]
         et, p = D.agrupar([self.E.dist(encs[0], cl_pre), self.E.dist(encs[1], cl_post)], cl_post)
         return pd.DataFrame({n: x for n, x in zip(nombres, p) if x is not None}, index=et)
 
     def frase(self, nombre, clave, clave_pre=None):
-        a, b = self.E.valor(self.pre, clave_pre or clave), self.E.valor(self.post, clave)
+        a, b = self.E.valor(self.ant, clave_pre or clave), self.E.valor(self.act, clave)
         d = b - a
         verbo = "se mantiene en" if abs(d) < 1e-9 else "sube a" if d > 0 else "baja a"
-        return f"{nombre} {verbo} {valor(b, clave)}" + ("" if abs(d) < 1e-9 else f" ({valor(a, clave)} en la Pre RPM)")
+        return f"{nombre} {verbo} {valor(b, clave)}" + ("" if abs(d) < 1e-9 else f" desde {valor(a, clave)}")
 
     def fila_tabla(self, f):
-        c = f["clave_1"] if isinstance(f["clave_1"], str) else f["clave_0"] if isinstance(f["clave_0"], str) else f["clave_2"]
+        c = f["clave_1"] if isinstance(f["clave_1"], str) else f["clave_0"]
         fila = [f["nombre"], valor(f["med_0"], c), (valor(f["med_1"], c), "b"), (cambio(f["med_1"] - f["med_0"], c), "cambio"),
                 "–" if pd.isna(f["d1_1"]) else f"{valor(f['d1_1'], c)} – {valor(f['d9_1'], c)}",
                 "–" if pd.isna(f["n_1"]) else str(int(f["n_1"]))]
-        return fila + ([valor(f["med_2"], c)] if self.ult else [])
+        return fila
 
     def cols_tabla(self):
-        cols = ["Variable", self.c_pre, self.c_post, "Cambio", "D1 – D9 Post", "N Post"]
+        cols = ["Variable", self.c_ant, self.c_act, "Cambio", "D1 – D9 actual", "N actual"]
         anchos = [10.5, 3.8, 3.8, 2.8, 5.0, 2.0]
-        return (cols + [self.c_ult], anchos + [3.8]) if self.ult else (cols, anchos)
+        return cols, anchos
 
     # ================================================================ láminas
     def portada(self):
         fecha = f"{self.hoy.day:02d} de {D.MESES[self.hoy.month - 1]} de {self.hoy.year}"
         fg.portada(self.prs, "Encuesta de Operadores\nFinancieros (EOF)",
-                   f"Pre y Post RPM de {D.nombre_rpm(self.m.per)}", autor=AUTOR, fecha=fecha)
+                   f"{self.m.n_act} vs {self.m.n_ant}", autor=AUTOR, fecha=fecha)
 
     def lamina_vision(self):
-        lam = self.lamina(f"Visión: antes y después de la RPM de {self.mes} de {self.m.per.year}")
+        lam = self.lamina(f"Visión: {self.m.n_act} vs {self.m.n_ant}")
         largo = sum(len(b) for _, b in self.vision)
         tam = 14 if largo < 1900 else 13 if largo < 2500 else 12 if largo < 3100 else 11
         self.vinetas(lam, self.vision, Cm(1.3), Cm(2.5), Cm(31.2), Cm(14), tam=tam)
         fg.pie(lam, Cm(1.3), Cm(16.9), Cm(31), [FUENTE, "Base de Datos Estadísticos (TPM)", AUTOR],
-               f"Medianas. Pre RPM cerrada el {self.m.fecha_txt(self.pre)}; Post RPM, el {self.m.fecha_txt(self.post)}.")
+               f"Medianas. {self.c_act} cerrada el {self.m.fecha_txt(self.act)}; {self.c_ant}, el {self.m.fecha_txt(self.ant)}.")
 
     def principales(self):
         c = self.m.comp
         sel = c[~((c["id"].str.startswith(("ipc_20", "tpm_20"))) & (c["med_0"].isna() | c["med_1"].isna()))]
         cols, anchos = self.cols_tabla()
         self.tabla("Principales resultados", cols, anchos, [self.fila_tabla(f) for _, f in sel.iterrows()],
-                   "Medianas. Cambio Post menos Pre, en puntos porcentuales (pesos en el tipo de cambio). El IPC se "
+                   "Medianas. Cambio: actual menos anterior, en puntos porcentuales (pesos en el tipo de cambio). El IPC se "
                    "compara por mes y la TPM por fecha de reunión. Tasas de renta fija a 14 días. D1 – D9: deciles 1 y 9.",
                    alto_fila=0.7, tam=11)
 
@@ -267,7 +265,7 @@ class Presentacion:
                            "A 24 meses": self.E.serie("ipc_24", DESDE_HISTORIA, self.m.fecha_max)})
         df["Meta (3%)"] = 3.0
         v = [self.frase("La inflación esperada a 12 meses", "ipc_12") + "; " + self.frase("a 24 meses", "ipc_24") + "."]
-        s = self.E.serie("ipc_24", hasta=self.E.fechas[self.post])
+        s = self.E.serie("ipc_24", hasta=self.E.fechas[self.act])
         racha = 0
         for x in s.to_numpy()[::-1]:
             if x <= 3.0 + 1e-9:
@@ -275,9 +273,6 @@ class Presentacion:
             racha += 1
         if racha >= 2:
             v.append(f"A 24 meses la mediana lleva {racha} encuestas seguidas sobre 3%.")
-        if self.ult:
-            v.append(f"En la {self.c_ult} la mediana es {valor(self.E.valor(self.ult, 'ipc_12'), 'ipc_12')} a 12 meses y "
-                     f"{valor(self.E.valor(self.ult, 'ipc_24'), 'ipc_24')} a 24 meses.")
         lam, y, alto = self.con_vinetas("Inflación: expectativas a 12 y 24 meses", v)
         self.lineas(lam, df, X_UNO, ANCHO_UNO, "IPC medianas", y, alto,
                     titulo=f"Inflación esperada (mediana), desde {DESDE_HISTORIA[:4]}", unidad="(Var. 12 meses, %)",
@@ -289,10 +284,10 @@ class Presentacion:
     def distribuciones_ipc(self):
         v = []
         for c, h in (("ipc_12", "12"), ("ipc_24", "24")):
-            p = [self.E.pct(e, c, op, u) for e in (self.pre, self.post) for op, u in ((">", 3.0), (">=", 3.5))]
-            v.append(f"A {h} meses: mediana {valor(self.E.valor(self.post, c), c)} (deciles "
-                     f"{valor(self.E.valor(self.post, c, 'd1'), c)}–{valor(self.E.valor(self.post, c, 'd9'), c)}); "
-                     f"{num(p[2])}% espera más de 3% ({num(p[0])}% en la Pre RPM) y {num(p[3])}% espera 3,5% o más "
+            p = [self.E.pct(e, c, op, u) for e in (self.ant, self.act) for op, u in ((">", 3.0), (">=", 3.5))]
+            v.append(f"A {h} meses: mediana {valor(self.E.valor(self.act, c), c)} (deciles "
+                     f"{valor(self.E.valor(self.act, c, 'd1'), c)}–{valor(self.E.valor(self.act, c, 'd9'), c)}); "
+                     f"{num(p[2])}% espera más de 3% ({num(p[0])}% en la anterior) y {num(p[3])}% espera 3,5% o más "
                      f"({num(p[1])}%).")
         self.lamina_dos("Inflación: distribución de respuestas a 12 y 24 meses", v,
                         *[(self.barras, self.dist_df(c, c), f"IPC {h}m distribucion",
@@ -304,8 +299,8 @@ class Presentacion:
         encs = [e for e in self.E.orden if self.E.fechas[e] <= self.m.fecha_max and self.E.dist(e, "ipc_24")]
         h = pd.DataFrame({n: [self.E.pct(e, "ipc_24", op, u) for e in encs] for op, u, n in grupos},
                          index=pd.DatetimeIndex([self.E.fechas[e] for e in encs]))
-        a, b = h.loc[self.E.fechas[self.pre]], h.loc[self.E.fechas[self.post]]
-        v = ["Inflación esperada a 24 meses, % del total de respuestas, Pre y Post RPM: " + "; ".join(
+        a, b = h.loc[self.E.fechas[self.ant]], h.loc[self.E.fechas[self.act]]
+        v = ["Inflación esperada a 24 meses, % del total de respuestas, encuesta anterior y actual: " + "; ".join(
             f"{n.lower()}: {num(a[n])}% y {num(b[n])}%" for _, _, n in grupos) + "."]
         x = h["3,2% o más"]
         v.append(f"Desde 2018, el máximo de respuestas en 3,2% o más fue {num(x.max())}% (encuesta de "
@@ -324,15 +319,13 @@ class Presentacion:
     def ipc_mensual(self):
         c = self.m.comp[self.m.comp["id"].str.startswith("ipc_20")]
         idx = [D.mes_corto(pd.Period(i[4:], "M")) for i in c["id"]]
-        cols = {self.c_pre: c["med_0"].to_numpy(), self.c_post: c["med_1"].to_numpy()}
-        if self.ult:
-            cols[self.c_ult] = c["med_2"].to_numpy()
+        cols = {self.c_ant: c["med_0"].to_numpy(), self.c_act: c["med_1"].to_numpy()}
         df = pd.DataFrame(cols, index=idx)
         com = c[c["med_0"].notna() & c["med_1"].notna()]
         v = [f"IPC de {D.nombre_rpm(pd.Period(f['id'][4:], 'M'))}: "
              + ("se mantiene en " + valor(f["med_1"], "ipc_m0") if abs(f["med_1"] - f["med_0"]) < 1e-9 else
                 f"{'sube' if f['med_1'] > f['med_0'] else 'baja'} a {valor(f['med_1'], 'ipc_m0')} "
-                f"({valor(f['med_0'], 'ipc_m0')} en la Pre RPM)") + "." for _, f in com.iterrows()]
+                f"desde {valor(f['med_0'], 'ipc_m0')}") + "." for _, f in com.iterrows()]
         v.append("Cada encuesta pregunta por tres meses distintos; se comparan solo los meses que están en ambas.")
         dd, nom = None, ""
         if len(com):
@@ -352,24 +345,24 @@ class Presentacion:
         filas = []
         for _, f in c.iterrows():
             r = {"": D.mes_corto(pd.Period(f["id"][4:], "M"))}
-            for i, (e, n) in enumerate(((self.pre, self.c_pre), (self.post, self.c_post), (self.ult, self.c_ult))):
-                if e is not None:
-                    r[n] = m.sobre_tpm(e, f[f"clave_{i}"]) if isinstance(f[f"clave_{i}"], str) else np.nan
+            for i, (e, n) in enumerate(((self.ant, self.c_ant), (self.act, self.c_act))):
+                r[n] = m.sobre_tpm(e, f[f"clave_{i}"]) if isinstance(f[f"clave_{i}"], str) else np.nan
             filas.append(r)
         df = pd.DataFrame(filas).set_index("")
         ca, cb = m.prox_claves
         mp = D.nombre_rpm(m.prox)
-        q0, q1 = m.bajo_tpm(self.pre, ca), m.bajo_tpm(self.post, cb)
-        v = [self.frase(f"Para la reunión de {mp}, la mediana", cb, ca) + f"; {num(m.sobre_tpm(self.post, cb))}% espera "
-             f"una TPM sobre {num(m.tpm, 2)}% ({num(m.sobre_tpm(self.pre, ca))}% en la Pre RPM) y "
+        q0, q1 = m.bajo_tpm(self.ant, ca), m.bajo_tpm(self.act, cb)
+        v = [self.frase(f"Para la reunión de {mp}, la mediana", cb, ca) + f"; {num(m.sobre_tpm(self.act, cb))}% espera "
+             f"una TPM sobre {num(m.tpm, 2)}% ({num(m.sobre_tpm(self.ant, ca))}% en la anterior) y "
              + ("nadie, bajo ese nivel." if q0 == q1 == 0 else f"{num(q1)}%, bajo ese nivel ({num(q0)}%)."),
-             "Medianas de la Post RPM por reunión: " + ", ".join(
+             f"Medianas de la {self.c_act} por reunión: " + ", ".join(
                  f"{D.mes_corto(pd.Period(f['id'][4:], 'M'))} {valor(f['med_1'], 'tpm_r0')}" for _, f in c.iterrows()) + "."]
         self.lamina_dos("Política monetaria: próximas reuniones", v,
                         (self.barras, df, "TPM sobre actual",
                          dict(titulo=f"% que espera una TPM sobre {num(m.tpm, 2)}%, por reunión", unidad="(% de respuestas)",
-                              decimales=0, nota=f"{num(m.tpm, 2)}% es la TPM tras la reunión de {D.nombre_rpm(m.per)}. "
-                                                "La última reunión no se pregunta en la Pre RPM.")),
+                              decimales=0, nota=f"{num(m.tpm, 2)}% es la TPM vigente al cerrar la encuesta actual." +
+                                                (" Sin barra: la encuesta anterior no pregunta por esa reunión."
+                                                 if df[self.c_ant].isna().any() else ""))),
                         (self.barras, self.dist_df(ca, cb), "TPM prox distribucion",
                          dict(titulo=f"TPM en la reunión de {mp}", unidad="(% de respuestas)", decimales=0,
                               nota="Se compara la misma reunión en ambas encuestas.")))
@@ -378,9 +371,9 @@ class Presentacion:
         m = self.m
         v = []
         for c, h in (("tpm_12", "12"), ("tpm_24", "24")):
-            v.append(self.frase(f"A {h} meses la mediana", c) + f"; {num(m.sobre_tpm(self.post, c))}% la ve sobre "
-                     f"{num(m.tpm, 2)}% ({num(m.sobre_tpm(self.pre, c))}% en la Pre RPM) y {num(m.bajo_tpm(self.post, c))}%, "
-                     f"bajo ese nivel ({num(m.bajo_tpm(self.pre, c))}%).")
+            v.append(self.frase(f"A {h} meses la mediana", c) + f"; {num(m.sobre_tpm(self.act, c))}% la ve sobre "
+                     f"{num(m.tpm, 2)}% ({num(m.sobre_tpm(self.ant, c))}% en la anterior) y {num(m.bajo_tpm(self.act, c))}%, "
+                     f"bajo ese nivel ({num(m.bajo_tpm(self.ant, c))}%).")
         self.lamina_dos("Política monetaria: TPM a 12 y 24 meses", v,
                         *[(self.barras, self.dist_df(c, c), f"TPM {h}m distribucion",
                            dict(titulo=f"TPM en {h} meses: distribución de respuestas", unidad="(% de respuestas)",
@@ -392,7 +385,7 @@ class Presentacion:
         if not len(m.tpm_ef):
             return
         ini = pd.Period(DESDE_TPM, "M")
-        u = self.ult or self.post
+        u = self.act
         fin = E.fechas[u].to_period("M") + 24
         meses = pd.period_range(ini, fin, freq="M")
         ef = m.tpm_ef.groupby(m.tpm_ef.index.to_period("M")).last()
@@ -406,7 +399,7 @@ class Presentacion:
         nodos = {f.to_period("M"): v for f, v in r.loc[r.index.str.startswith("tpm_r"), ["objetivo", "mediana"]].to_numpy()}
         base = E.fechas[u].to_period("M")
         nodos.update({base + 12: r.at["tpm_12", "mediana"], base + 24: r.at["tpm_24", "mediana"]})
-        nom_u = f"Trayectoria {self.c_ult or self.c_post}"
+        nom_u = f"Trayectoria {self.c_act}"
         df[nom_u] = pd.Series(nodos).sort_index().reindex(meses).interpolate(limit_area="inside")
         df.index = df.index.to_timestamp()
         # aciertos de la encuesta previa
@@ -438,17 +431,17 @@ class Presentacion:
     def renta_fija(self):
         E = self.E
         cl = ["btp5", "btp10", "btu5", "btu10"]
-        if pd.isna(E.valor(self.post, "btp5")):
+        if pd.isna(E.valor(self.act, "btp5")):
             return
-        encs = [(self.pre, self.c_pre), (self.post, self.c_post)] + ([(self.ult, self.c_ult)] if self.ult else [])
+        encs = [(self.ant, self.c_ant), (self.act, self.c_act)]
         df = pd.DataFrame({n: [E.valor(e, c) for c in cl] for e, n in encs}, index=[D.NOMBRES[c] for c in cl])
         s = {c: E.serie(c, hasta=self.m.fecha_max) for c in cl}
         comp = pd.DataFrame({"A 5 años": s["btp5"] - s["btu5"], "A 10 años": s["btp10"] - s["btu10"]}).dropna(how="all")
         x = [(E.valor(e, "btp5") - E.valor(e, "btu5"), E.valor(e, "btp10") - E.valor(e, "btu10")) for e, _ in encs]
         v = [self.frase("El BTP a 5 años", "btp5") + "; " + self.frase("el BTP a 10 años", "btp10") + ".",
              self.frase("El BTU a 5 años", "btu5") + "; " + self.frase("el BTU a 10 años", "btu10") + ".",
-             f"Compensación inflacionaria implícita, Pre y Post RPM: {num(x[0][0], 2)}% y {num(x[1][0], 2)}% a 5 años; "
-             f"{num(x[0][1], 2)}% y {num(x[1][1], 2)}% a 10 años."]
+             f"Compensación inflacionaria implícita, encuesta anterior y actual: {num(x[0][0], 2)}% y {num(x[1][0], 2)}% a "
+             f"5 años; {num(x[0][1], 2)}% y {num(x[1][1], 2)}% a 10 años."]
         self.lamina_dos("Renta fija: tasas esperadas a 14 días", v,
                         (self.barras, df, "Tasas", dict(titulo="Tasas esperadas a 14 días (mediana)", unidad="(%)",
                                                         decimales=3, formato="0.00#")),
@@ -460,17 +453,16 @@ class Presentacion:
     def tipo_cambio(self):
         E = self.E
         df = pd.DataFrame({"En 7 días": E.serie("tc_7", self.m.fecha_max - pd.DateOffset(years=5), self.m.fecha_max)})
-        v = [self.frase("El tipo de cambio esperado en 7 días", "tc_7") + "; deciles 1 y 9 de la Post RPM: "
-             f"{valor(E.valor(self.post, 'tc_7', 'd1'), 'tc_7')} y {valor(E.valor(self.post, 'tc_7', 'd9'), 'tc_7')}."]
+        v = [self.frase("El tipo de cambio esperado en 7 días", "tc_7") + "; deciles 1 y 9: "
+             f"{valor(E.valor(self.act, 'tc_7', 'd1'), 'tc_7')} y {valor(E.valor(self.act, 'tc_7', 'd9'), 'tc_7')}."]
         if self.m.tc_repetido:
-            v.append("Ojo: en las planillas de " + " y ".join(f"{e[1]} RPM" for e in self.m.tc_repetido) +
-                     f" de {D.nombre_rpm(self.m.per)} las respuestas a 28 días son idénticas a las de 7 días. No pasa en "
-                     "ninguna otra encuesta desde 2018: parece una columna repetida por el BCCh.")
+            if self.act not in self.m.tc_repetido:
+                v.append(f"En 28 días la mediana es {valor(E.valor(self.act, 'tc_28'), 'tc_28')}.")
+            v.append("Ojo: en la planilla de la " + " y la ".join(D.nombre_enc(e) for e in self.m.tc_repetido) +
+                     " las respuestas a 28 días son idénticas a las de 7 días. Parece una columna repetida por el BCCh, así "
+                     "que el cambio a 28 días hay que tomarlo con cautela.")
         else:
             v.append(self.frase("En 28 días", "tc_28") + ".")
-        if self.ult:
-            v.append(f"En la {self.c_ult} la mediana es {valor(E.valor(self.ult, 'tc_7'), 'tc_7')} a 7 días y "
-                     f"{valor(E.valor(self.ult, 'tc_28'), 'tc_28')} a 28 días.")
         self.lamina_dos("Tipo de cambio", v,
                         (self.lineas, df, "TC mediana", dict(titulo="Tipo de cambio esperado en 7 días (mediana)",
                                                              unidad="($ por US$)", decimales=0, meses_entre_etiquetas=12,
@@ -481,22 +473,22 @@ class Presentacion:
 
     def sesgo(self):
         E = self.E
-        h = E.r[(E.r["clave"] == SESGO) & (E.r["rpm"] <= self.m.per)].sort_values("rpm")
-        if not len(h) or h["rpm"].iloc[-1] != self.m.per:
+        h = E.r[(E.r["clave"] == SESGO) & (E.r["fecha"] <= self.m.fecha_max)].sort_values("rpm")
+        if len(h) < 2:
             return
-        ant = h["rpm"].iloc[-2]
-        n_a, n_p = f"Post RPM {D.mes_corto(ant)}", self.c_post
-        x = {n: {int(d["valor"]): d["pct"] for d in E.dist((p, "Post"), SESGO)} for n, p in ((n_a, ant), (n_p, self.m.per))}
+        post, ant = self.m.post, h["rpm"].iloc[-2]
+        n_a, n_p = f"Post RPM {D.mes_corto(ant)}", self.m.c_post
+        x = {n: {int(d["valor"]): d["pct"] for d in E.dist((p, "Post"), SESGO)} for n, p in ((n_a, ant), (n_p, post[0]))}
         dd = pd.DataFrame({n: [y.get(i, 0.0) for i in range(11)] for n, y in x.items()}, index=[str(i) for i in range(11)])
         s = h.set_index(pd.PeriodIndex(h["rpm"], freq="M").to_timestamp())["mediana"]
         df = pd.DataFrame({"Sesgo (mediana)": s, "Neutral (5)": 5.0})
-        med = E.valor(self.post, SESGO)
-        v = [f"El comunicado de {self.mes} se leyó como {lectura_sesgo(med)}: mediana {num(med, 0)} (deciles "
-             f"{num(E.valor(self.post, SESGO, 'd1'), 0)}–{num(E.valor(self.post, SESGO, 'd9'), 0)}), frente a "
+        med = E.valor(post, SESGO)
+        v = [f"El comunicado de {D.nombre_rpm(post[0])} se leyó como {lectura_sesgo(med)}: mediana {num(med, 0)} (deciles "
+             f"{num(E.valor(post, SESGO, 'd1'), 0)}–{num(E.valor(post, SESGO, 'd9'), 0)}), frente a "
              f"{num(E.valor((ant, 'Post'), SESGO), 0)} tras la RPM de {D.nombre_rpm(ant)}.",
-             f"{num(E.pct(self.post, SESGO, '>', 5))}% lo ubica sobre 5 (hawkish) y {num(E.pct(self.post, SESGO, '<', 5))}% bajo 5 "
+             f"{num(E.pct(post, SESGO, '>', 5))}% lo ubica sobre 5 (hawkish) y {num(E.pct(post, SESGO, '<', 5))}% bajo 5 "
              f"(dovish); el promedio de las medianas desde {D.nombre_rpm(h['rpm'].iloc[0])} es {num(s.mean())}."]
-        self.lamina_dos("Cómo leyó el mercado el comunicado", v,
+        self.lamina_dos("Cómo leyó el mercado el último comunicado", v,
                         (self.barras, dd, "Sesgo distribucion",
                          dict(titulo="Sesgo del comunicado: distribución", unidad="(% de respuestas)", decimales=0,
                               nota="0 = más dovish, 5 = neutral, 10 = más hawkish. Solo se pregunta en la Post RPM.")),
@@ -506,14 +498,13 @@ class Presentacion:
                               etiqueta_ultimo=["Sesgo (mediana)"], leyenda="abajo")))
 
     def factores(self):
-        """Factores de sensibilidad (solo Pre RPM): Pre de esta reunión vs la Pre más nueva o la anterior."""
+        """Factores de sensibilidad (solo se preguntan en la Pre RPM): última Pre vs la Pre previa."""
         E = self.E
-        otra = self.ult if self.ult and self.ult[1] == "Pre" else \
-            next((e for e in reversed(E.orden) if e[1] == "Pre" and e[0] < self.m.per), None)
-        if otra is None or pd.isna(E.valor(self.pre, "tpm|Inflación")):
+        pres = [e for e in E.orden if e[1] == "Pre" and E.fechas[e] <= self.m.fecha_max][-2:]
+        if len(pres) < 2 or any(pd.isna(E.valor(e, "tpm|Inflación")) for e in pres):
             return
-        a, b = sorted([otra, self.pre], key=lambda e: e[0])
-        na, nb = (f"Pre RPM {D.mes_corto(e[0])}" for e in (a, b))
+        a, b = pres
+        na, nb = D.nombre_enc(a, True), D.nombre_enc(b, True)
         x = {}
         for g in ("tpm", "inflacion", "renta fija", "tipo de cambio"):
             nom = [n for _, n in D.FACTORES[g]]
@@ -533,11 +524,13 @@ class Presentacion:
             self.datos[f"{self.n:02d} Factores {g}"] = d
         fg.pie(lam, Cm(1.3), Cm(16.6), Cm(31), FUENTE,
                "Mediana de la relevancia de cada factor (0 = lo menos relevante, 10 = lo más relevante). Solo se "
-               "pregunta en la Pre RPM.")
+               "pregunta en la Pre RPM: se compara la última con la Pre de la reunión previa.")
 
     def reaccion(self):
         """Cambio Post menos Pre en las últimas reuniones."""
         E = self.E
+        if self.m.per is None:
+            return
         filas = []
         for p in [q for q in E.pares() if q <= self.m.per][-RPM_REACCION:]:
             a, b = (p, "Pre"), (p, "Post")
@@ -546,40 +539,12 @@ class Presentacion:
             filas.append([D.nombre_rpm(p).capitalize(), valor(E.valor(a, "tpm_r0"), "tpm_r0"),
                           (f"{num(dec[1], 2)}%" if dec else "–", "b"), num(E.valor(b, SESGO), 0)]
                          + [(cambio(v, c), "cambio") for c, v in d.items()])
-        self.tabla("Reacción a cada reunión: Post RPM menos Pre RPM",
+        self.tabla("Historia: reacción a cada reunión (Post RPM menos Pre RPM)",
                    ["RPM", "Esperada Pre", "TPM decidida", "Sesgo", "IPC 12m", "IPC 24m", "TPM 12m", "BTP 5", "BTP 10",
                     "Dólar 7 días"], [6, 3.4, 3.4, 2.4, 2.8, 2.8, 2.8, 2.8, 2.8, 3.2], filas,
                    "Cambio de la mediana entre la encuesta previa y la posterior a cada reunión, en puntos porcentuales "
                    "(pesos en el dólar). Sesgo: 0 = dovish, 5 = neutral, 10 = hawkish. El cambio recoge también los datos "
                    "conocidos entre ambas encuestas.", alto_fila=0.95, tam=12, hoja="Reaccion por RPM")
-
-    def ultima(self):
-        """Encuesta más nueva que la Post RPM analizada."""
-        if not self.ult:
-            return
-        E, u = self.E, self.ult
-        c = D.comparar(E, self.post, u)
-        c = c[c["med_0"].notna() & c["med_1"].notna()]
-        filas = []
-        for _, f in c.iterrows():
-            k = f["clave_1"]
-            filas.append([f["nombre"], valor(f["med_0"], k), (valor(f["med_1"], k), "b"),
-                          (cambio(f["med_1"] - f["med_0"], k), "cambio"), f"{valor(f['d1_1'], k)} – {valor(f['d9_1'], k)}",
-                          str(int(f["n_1"]))])
-        v = []
-        if u[1] == "Pre":
-            ref = self.m.tpm
-            v.append(f"Antes de la reunión de {D.nombre_rpm(u[0])}, {num(self.m.sobre_tpm(u, 'tpm_r0'))}% de los operadores "
-                     f"esperaba una TPM sobre {num(ref, 2)}% y la mediana era {valor(E.valor(u, 'tpm_r0'), 'tpm_r0')}.")
-            if self.m.dec_ult:
-                v[0] += f" La TPM quedó en {num(self.m.dec_ult[1], 2)}%."
-            v.append(f"La Post RPM de {D.nombre_rpm(u[0])} aún no está publicada; al correr de nuevo la minuta se compara "
-                     "sola cuando aparezca.")
-        self.tabla(f"Lo más reciente: {self.c_ult} vs {self.c_post}",
-                   ["Variable", self.c_post, self.c_ult, "Cambio", f"D1 – D9 {self.c_ult}", "N"],
-                   [10.5, 4, 4, 3, 6, 2], filas,
-                   f"Medianas. Cambio en puntos porcentuales (pesos en el tipo de cambio). {self.c_ult} cerrada el "
-                   f"{self.m.fecha_txt(u)}.", tam=11, y0=4.7, alto_fila=0.62, hoja="Ultima encuesta", vinetas=v)
 
     def anexo(self):
         filas, actual = [], None
@@ -599,11 +564,11 @@ class Presentacion:
     # ---- armar y guardar
     def construir(self):
         OUT.mkdir(exist_ok=True)
-        for paso in (self.portada, self.lamina_vision, self.principales, self.sesgo, self.tpm, self.tpm_largo,
-                     self.tpm_historia, self.inflacion, self.distribuciones_ipc, self.umbrales, self.ipc_mensual,
-                     self.renta_fija, self.tipo_cambio, self.factores, self.reaccion, self.ultima, self.anexo):
+        for paso in (self.portada, self.lamina_vision, self.principales, self.tpm, self.tpm_largo,
+                     self.tpm_historia, self.sesgo, self.inflacion, self.distribuciones_ipc, self.umbrales, self.ipc_mensual,
+                     self.renta_fija, self.tipo_cambio, self.factores, self.reaccion, self.anexo):
             paso()
-        nombre = f"Presentación_EOF_{self.mes}_{self.m.per.year}"
+        nombre = f"Presentación_EOF_{self.act[1]}_RPM_{D.MESES[self.act[0].month - 1]}_{self.act[0].year}"
         pptx, datos = OUT / f"{nombre}.pptx", OUT / f"{nombre}_datos.xlsx"
         try:
             self.prs.save(pptx)

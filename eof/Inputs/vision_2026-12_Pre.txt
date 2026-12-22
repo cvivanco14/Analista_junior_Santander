@@ -1,0 +1,14 @@
+# Visión Minuta EOF: Pre RPM de diciembre 2026 vs Post RPM de octubre 2026
+# Decisión de la RPM de diciembre 2026 al generar el borrador: TPM en 4,75%
+# Borrador generado desde los datos. Editar libremente: un párrafo por bloque, título antes
+# de ':'. La minuta usa este archivo tal como quede (volver a correr el script).
+
+Política monetaria: Para la reunión de diciembre la mediana se mantiene en 4,50%, pero la proporción que espera una TPM sobre 4,50% pasa de 24,6% a 30,0%. La primera reunión con una mediana distinta de 4,50% es la de abril de 2027 (4,625%; 4,50% en la encuesta anterior). A 12 meses la mediana sube a 4,75% desde 4,50% y a 24 meses se mantiene en 4,50%. Después del cierre de la encuesta, el Banco Central subió la TPM a 4,75%, decisión que solo anticipaba 30,0% de los operadores.
+
+Inflación: La inflación esperada a 12 meses baja a 3,2% desde 3,4% y a 24 meses se mantiene en 3,2%, sobre la meta de 3%. A dos años, 63,3% de los operadores espera más de 3% (61,5% en la encuesta anterior). En el margen, el IPC de diciembre baja a -0,1% desde 0,0% y el IPC de enero se mantiene en 0,3%. Entre ambas encuestas se conoció el IPC de noviembre.
+
+Tasas: El BTP a 5 años esperado a 14 días sube a 5,70% desde 5,55% y el BTP a 10 años sube a 6,05% desde 5,90%; en UF, el BTU a 5 años sube a 2,45% desde 2,30% y el BTU a 10 años sube a 2,80% desde 2,60%. La compensación inflacionaria implícita a 5 años (diferencia de medianas) sigue en 3,25%: casi todo el alza de la tasa nominal viene de la tasa real.
+
+Tipo de cambio: El dólar esperado a 7 días sube a $1.030 desde $970, con un rango entre deciles de $1.010 a $1.046. A 28 días la mediana es $1.025.
+
+En síntesis: Entre ambas encuestas subieron la TPM esperada a 12 meses, el BTP a 10 años y el dólar a 7 días y bajó la inflación a 12 meses. El mercado espera una TPM más alta con menos inflación: la TPM a 12 meses descontada la inflación esperada pasa de 1,10% a 1,55%, una política monetaria más restrictiva. El punto pendiente es el horizonte de política: a dos años la mediana está en 3,2%, sobre la meta. Con la TPM en 4,75%, la mediana a 12 meses (4,75%) es igual a la tasa vigente; la Post RPM de diciembre mostrará si el mercado incorpora movimientos adicionales.

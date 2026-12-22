@@ -99,6 +99,11 @@ def nombre_rpm(per):
     return f"{MESES[per.month - 1]} {per.year}"
 
 
+def nombre_enc(e, corto=False):
+    """'Pre RPM de diciembre 2026' o 'Pre RPM dic.26'."""
+    return f"{e[1]} RPM {mes_corto(e[0])}" if corto else f"{e[1]} RPM de {nombre_rpm(e[0])}"
+
+
 def mes_corto(per):
     return f"{MESES[per.month - 1][:3]}.{str(per.year)[2:]}"
 
@@ -478,6 +483,11 @@ class Encuestas:
     def pares(self):
         """RPM que tienen las dos encuestas."""
         return sorted({p for p, t in self._r if t == "Pre"} & {p for p, t in self._r if t == "Post"})
+
+    def anterior(self, enc):
+        """La encuesta publicada inmediatamente antes que `enc` (Pre o Post), o None."""
+        i = self.orden.index(enc)
+        return self.orden[i - 1] if i else None
 
     def resumen(self, enc):
         return self._r.get(enc)
