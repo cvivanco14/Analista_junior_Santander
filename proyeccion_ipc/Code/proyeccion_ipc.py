@@ -300,6 +300,27 @@ AGREGADOS_C = [
 AGREG_INTERES_C = ["IPC", "IPC SAE (INE)", "IPC sin volátiles"]      # en la minuta: los 3 que no son "bloques"
 # historia antes de 2018 para los componentes (empalme con el bloque más parecido)
 EMPALME_C = {"FYV": ["fyv"], "ELE": ["elec"], "COM": ["comb"]}
+# Restricción por grupos (juicio económico sobre los candidatos del modelo general, como en el BCCh): cada serie solo
+# puede usar los rezagos de los bloques y variables macro de su grupo. "Indexación" = rezagos del IPC (servicios).
+GRUPOS_C = {
+    "alimentos": {"bloques": ["Alimentos no volátiles", "Alimentos volátiles resto", "Frutas y verduras"],
+                  "macro": ["fao", "dolar", "wti", "brent", "imacec", "desempleo"]},
+    "energia": {"bloques": ["Electricidad", "Combustibles"], "macro": ["wti", "brent", "dolar", "fao"]},
+    "bienes": {"bloques": ["Bienes SV excl. alimentos", "Bienes volátiles"],
+               "macro": ["dolar", "imacec", "desempleo", "wti"]},
+    "servicios": {"bloques": ["Servicios SV administrados e indexados", "Servicios SV resto",
+                              "Servicios volátiles adm. e indexados", "Servicios volátiles resto"],
+                  "macro": ["remuneraciones", "imacec", "desempleo"], "indexacion": True},
+}
+GRUPO_DE_C = {   # agregados (los componentes toman el de su grupo en COMPONENTES_C); los no listados: sin restricción
+    "Alimentos": "alimentos", "Resto de alimentos": "alimentos", "Alimentos no volátiles": "alimentos",
+    "Alimentos volátiles": "alimentos", "Energía (INE)": "energia", "Energía volátil": "energia",
+    "Bienes SAE": "bienes", "Bienes SV excl. alimentos": "bienes", "Servicios SAE": "servicios",
+    "Servicios SV": "servicios", "Servicios adm. e indexados": "servicios", "Servicios resto": "servicios",
+    "Servicios elasticidad salario alta": "servicios", "Servicios correlacionados con salarios": "servicios",
+}
+GRUPO_COMPONENTE_C = {"Resto de alimentos": "alimentos", "Alimentos": "alimentos", "Energía (INE)": "energia",
+                      "Bienes SAE": "bienes", "Servicios SAE": "servicios"}
 
 
 def componente_de_subclase(codigo, division):
@@ -1467,8 +1488,9 @@ class ModeloC:
     MACRO = {"imacec": "imacec_sa", "desempleo": "desempleo_sa", "remuneraciones": "rem_nom", "dolar": "tcn",
              "wti": "wti", "brent": "brent", "fao": "fao"}
 
-    def __init__(self, base):
+    def __init__(self, base, restringir=False):
         self.base = base
+        self.restringir = restringir
         self.H = (H_FIN - base.T).n
         self.per = pd.period_range("1998-12", H_FIN, freq="M")
         self.T0 = self.per.get_loc(base.T)
@@ -1498,23 +1520,39 @@ class ModeloC:
             return self._cache[(j, h)]
         larga = j in self.largas
         nl = self.LAGS if larga else self.LAGS_CORTAS
+        g = GRUPOS_C.get(self.grupo(j)) if self.restringir else None
+        bloques = g["bloques"] if g else self.comp
+        macro = [q for q in self.X if q in g["macro"]] if g else list(self.X)
         cols = {"c": pd.Series(1.0, index=self.per)}
         cols.update({k: v for k, v in self.S.items()})
         for l_ in [l for l in range(h, h + self.LAGS)] + [l for l in (12, 13) if l >= h + self.LAGS]:
             cols[f"{j} (-{l_})"] = self.Y[j].shift(l_)
         if larga:
-            for n in self.comp:
+            for n in bloques:
                 if n != j:
                     for l_ in range(h, h + self.LAGS):
                         cols[f"{n} (-{l_})"] = self.Yb[n].shift(l_)
+        elif g:
+            for n in bloques:
+                cols[f"{n} (-{h})"] = self.Yb[n].shift(h)
         else:
             for n in ("IPC sin volátiles", "IPC volátiles"):
                 cols[f"{n} (-{h})"] = self.Y[n].shift(h)
-        for q in self.X:
+        if g and g.get("indexacion"):
+            for l_ in range(h, h + nl):
+                cols[f"IPC (-{l_})"] = self.Y["IPC"].shift(l_)
+        for q in macro:
             for l_ in range(h, h + nl):
                 cols[f"{q} (-{l_})"] = self.X[q].shift(l_)
         self._cache[(j, h)] = pd.DataFrame(cols, index=self.per)
         return self._cache[(j, h)]
+
+    def grupo(self, j):
+        """Grupo económico de la serie (restricción de candidatos); None = sin restricción (agregados amplios)."""
+        f = self.ficha
+        if f.tipo.get(j) == "Componente":
+            return GRUPO_COMPONENTE_C[f.grupo[j]]
+        return GRUPO_DE_C.get(j)
 
     def _gets(self, y, X):
         """IIS simplificado y eliminación hacia atrás por |t|. Devuelve (columnas, coeficientes)."""
@@ -1747,7 +1785,7 @@ def modelo_A_en_subclases(base, A, B, con_nowcast=True, LA=None):
     return L
 
 
-def componentes_C_cuadrados(base, C):
+def componentes_C_cuadrados(base, C, tray=None, t0=None):
     """Variación mensual (Δlog x 100, en C.per) de los 34 componentes del Modelo C, cuadrada con las proyecciones
     directas de los agregados (como en la minuta del BCCh, la proyección puntual de los agregados es directa): cada mes
     se suma una misma constante a los hijos de cada nodo para que su agregado (con pesos 2023 y los niveles del mes
@@ -1766,9 +1804,12 @@ def componentes_C_cuadrados(base, C):
     for c in comp:
         g = f.grupo[c]
         (alim if g == "Alimentos" else hijos[g]).append(c)
+    tray = C.tray if tray is None else tray
+    t0 = C.T0 if t0 is None else t0
+    t_fin = min(np.where(np.isfinite(tray["IPC"]))[0].max(), len(C.per) - 1)
     L = {c: (100 * np.log(C.series[c])).values.copy() for c in comp}
-    d = {k: np.diff(v, prepend=np.nan) for k, v in C.tray.items()}
-    for t in range(C.T0 + 1, len(C.per)):
+    d = {k: np.diff(v, prepend=np.nan) for k, v in tray.items()}
+    for t in range(t0 + 1, t_fin + 1):
         p = {c: d[c][t] for c in comp}
         nivel = {c: w[c] * np.exp(L[c][t - 1] / 100) for c in comp}
         hojas_de = {}
