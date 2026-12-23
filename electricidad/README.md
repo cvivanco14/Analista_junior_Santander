@@ -1,8 +1,9 @@
 # Proyección de tarifas eléctricas a cliente final
 
 `Code/proyeccion_electricidad.py` arma `Outputs/Proyeccion_Tarifas_Electricas.xlsx`: el sistema tarifario chileno
-(contratos → precio de nudo promedio → transmisión, distribución y cargos → cuenta BT1a) en fórmulas, con palancas de
-Brent y dólar, para 17 comunas y las cuatro fijaciones de 2027 y 2028.
+(contratos → precio de nudo promedio → transmisión, distribución y cargos → cuenta BT1a) en fórmulas, con tres
+escenarios de dólar (−5%, +5% y +10%, editables, y Brent opcional) resumidos en `Panel`, para 17 comunas y las cuatro
+fijaciones de 2027 y 2028.
 
 | Archivo | Contenido |
 |---|---|

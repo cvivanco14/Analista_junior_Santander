@@ -7,6 +7,9 @@ from pathlib import Path
 from openpyxl import Workbook, load_workbook
 from openpyxl.chart import BarChart, LineChart, Reference
 from openpyxl.chart import Series
+from openpyxl.chart.data_source import StrRef
+from openpyxl.chart.label import DataLabelList
+from openpyxl.chart.series import SeriesLabel
 from openpyxl.formatting.rule import CellIsRule, ColorScaleRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter as L
@@ -510,103 +513,124 @@ def sem(hoja, fila, j, exp=None):
     return f"AVERAGE({hoja}!${a}${fila}:${z}${fila})"
 
 
+ESC = ["Esc_1", "Esc_2", "Esc_3"]                                           # una corrida completa por escenario
+SHOCKS_TC = [-.05, .05, .10]
+COLOR_ESC = ["2E75B6", "F4A6A6", ROJO]
+
+
 def hoja_panel(ws, prev):
-    titulo(ws, "Proyección de tarifas eléctricas a cliente final", "Tarifa BT1a (residencial). Cambia las celdas amarillas; todo lo demás se recalcula.")
-    anchos(ws, {"A": 3, "B": 58, "C": 16, "D": 16, "E": 16, "F": 16, "G": 16, "H": 16, "I": 16, "J": 4, "K": 52})
-    v = {"C5": .10, "C6": .10, "C7": dt.date(2027, 1, 1), "C8": dt.date(2028, 12, 1), "C10": "Santiago", "C12": 180}
-    v.update(prev)
-    seccion(ws, 4, "", 9); pon(ws, "B4", "Tu escenario", "txt", negrita=True)
-    for r, t, f in ((5, "Shock al Brent respecto de la base", "0.0%"), (6, "Shock al dólar respecto de la base", "0.0%"),
-                    (7, "Mes de inicio (día 1)", "mmm-yy"), (8, "Último mes del shock (día 1)", "mmm-yy")):
-        pon(ws, f"B{r}", t, "txt"); pon(ws, f"C{r}", v[f"C{r}"], "supuesto", f)
-    pon(ws, "B9", "Traspaso indirecto a carbón, CPI e IPC (1 = sí, 0 = no)", "txt"); pon(ws, "C9", v.get("C9", 1), "supuesto", "0")
-    pon(ws, "B10", "Comuna", "txt"); pon(ws, "C10", v["C10"], "supuesto")
+    """Resumen de los tres escenarios de dólar. Las celdas C7, C8, C9, C10, C12 y C14 las usan las hojas de cálculo."""
+    titulo(ws, "Proyección de tarifas eléctricas: tres escenarios de dólar",
+           "Cuenta residencial BT1a. Cambia las celdas amarillas; todo lo demás se recalcula.")
+    anchos(ws, {"A": 3, "B": 58, **{c: 16 for c in "CDEFGH"}, "I": 4})
+    v = {"C7": dt.date(2027, 1, 1), "C8": dt.date(2028, 12, 1), "C9": 1, "C10": "Santiago", "C12": 180, "C14": .19}
+    v.update({f"{c}5": 0 for c in "CDE"}); v.update(dict(zip(("C6", "D6", "E6"), SHOCKS_TC)))
+    if "D6" not in prev:                                                    # libro anterior, de un solo escenario
+        prev = {k: x for k, x in prev.items() if k not in ("C5", "C6")}
+    v.update({k: x for k, x in prev.items() if k in v and x is not None})
     n = len(P.COMUNAS)
+    cabecera(ws, 4, ["Escenarios (shock respecto de la base)", "Escenario 1", "Escenario 2", "Escenario 3"], 2)
+    pon(ws, "B5", "Brent", "txt"); pon(ws, "B6", "Dólar", "txt", negrita=True)
+    for c in "CDE":
+        pon(ws, f"{c}5", v[f"{c}5"], "supuesto", "+0.0%;-0.0%;0.0%"); pon(ws, f"{c}6", v[f"{c}6"], "supuesto", "+0.0%;-0.0%;0.0%", True)
+    for r, t, tipo, f in ((7, "Mes de inicio (día 1)", "txt", "mmm-yy"), (8, "Último mes del shock (día 1)", "txt", "mmm-yy"),
+                          (9, "Traspaso indirecto a carbón, CPI e IPC (1 = sí, 0 = no)", "txt", "0"), (10, "Comuna", "txt", None),
+                          (12, "Consumo mensual, kWh", "txt", "#,##0"), (14, "IVA (0% para ver la cuenta neta)", "txt", "0%")):
+        pon(ws, f"B{r}", t, tipo); pon(ws, f"C{r}", v[f"C{r}"], "supuesto", f)
+    ws["C10"].alignment = Alignment(horizontal="right")
     pon(ws, "B11", "Posición de la comuna (cálculo)", "nota"); pon(ws, "C11", f"=MATCH(C10,Parametros!$A$50:$A${49+n},0)", "calc", "0")
-    pon(ws, "B12", "Consumo mensual, kWh", "txt"); pon(ws, "C12", v["C12"], "supuesto", "#,##0")
     pon(ws, "B13", "Distribuidora (cálculo)", "nota")
     pon(ws, "C13", f'=MATCH(INDEX(Parametros!$B$50:$B${49+n},C11),{{"ENEL";"CGE";"CHILQUINTA";"SAESA";"FRONTEL"}},0)', "calc", "0")
-    pon(ws, "B14", "IVA (0% para ver la cuenta neta)", "txt"); pon(ws, "C14", v.get("C14", .19), "supuesto", "0%")
     dv = DataValidation(type="list", formula1=f"=Parametros!$A$50:$A${49+n}", allow_blank=False); ws.add_data_validation(dv); dv.add("C10")
     dv = DataValidation(type="list", formula1='"0,1"', allow_blank=False); ws.add_data_validation(dv); dv.add("C9")
-    notas = ["Cómo leerlo", "• La tarifa de enero a junio de 2027 ya tiene fijado el precio de la energía. Un shock desde enero de 2027",
-             "  solo mueve la distribución ese semestre; la energía cambia desde julio de 2027 y del todo desde 2028.",
-             "• El dólar mueve casi toda la generación (contratos en US$) y parte de la distribución y la transmisión.",
-             "• El Brent directo está en un solo contrato (15%), de Enel Distribución, que termina en diciembre de 2027.",
-             "• Para usar tu propia senda mensual de Brent o dólar, escribe en las filas amarillas de la hoja Sendas."]
-    for k, t in enumerate(notas): pon(ws, f"E{4+k+(k>0)}", t, "txt" if k else "txt", negrita=k == 0)
+    for r, t in ((8, "• Enero-junio 2027 ya tiene fijado el precio de la energía: ahí un shock casi no se nota."),
+                 (9, "• El efecto llega a medias en julio-diciembre 2027 y completo en 2028."),
+                 (10, "• La base usa el dólar de la EEE. Se cambia en Supuestos o, mes a mes, en Sendas.")):
+        pon(ws, f"D{r}", t, "nota").alignment = Alignment(indent=1)
 
-    seccion(ws, 16, "", 9); pon(ws, "B16", '="Cuenta mensual en "&C10&", "&TEXT(C12,"0")&" kWh, $"&IF(C14>0," (con IVA)"," (sin IVA)")', "txt", negrita=True)
-    cabecera(ws, 17, ["Promedio del semestre", *FIJ, "Promedio 2027", "Promedio 2028"], 2)
-    filas = [(18, "Base", "Base"), (19, "Tu escenario", "Escenario")]
-    for r, t, h in filas:
-        pon(ws, f"B{r}", t, "txt", negrita=True)
-        for j, c in enumerate("CDEF"): pon(ws, f"{c}{r}", "=" + sem(h, 189, j), "link", "#,##0", True)
-        pon(ws, f"G{r}", f"=AVERAGE(C{r}:D{r})", "calc", "#,##0", True); pon(ws, f"H{r}", f"=AVERAGE(E{r}:F{r})", "calc", "#,##0", True)
-    for r, t, f, fmt in ((20, "Diferencia, $", "={c}19-{c}18", "#,##0;-#,##0;-"), (21, "Diferencia, %", "={c}19/{c}18-1", "0.0%;-0.0%;0.0%"),):
-        pon(ws, f"B{r}", t, "txt")
-        for c in "CDEFGH": pon(ws, f"{c}{r}", f.format(c=c), "calc", fmt, r == 21)
-    for r, t, h in ((22, "  solo por el Brent", "Solo_Brent"), (23, "  solo por el dólar", "Solo_Dolar")):
-        pon(ws, f"B{r}", t, "txt")
-        for j, c in enumerate("CDEF"): pon(ws, f"{c}{r}", f"={sem(h, 189, j)}/{c}18-1", "calc", "0.0%;-0.0%;0.0%")
-        for c, a, z, js in (("G", "C", "D", (0, 1)), ("H", "E", "F", (2, 3))):
-            pon(ws, f"{c}{r}", f"=SUMPRODUCT({a}{r}:{z}{r},{a}18:{z}18)/SUM({a}18:{z}18)", "calc", "0.0%;-0.0%;0.0%")
-    pon(ws, "B24", "Variación de la base respecto del semestre anterior", "txt")
-    pon(ws, "C24", "=IF(AND(C10=\"Santiago\",C12=180),C18/(Validacion!C33*(1+C14))-1,\"n.d.\")", "calc", "0.0%;-0.0%")
-    for c, a in zip("DEF", "CDE"): pon(ws, f"{c}24", f"={c}18/{a}18-1", "calc", "0.0%;-0.0%")
-    pon(ws, "G24", "Ene-Jun 2027 se compara con la tarifa de dic-2026 (solo para Santiago y 180 kWh)", "nota")
+    def tabla(fila, texto, primera):
+        seccion(ws, fila, "", 8); pon(ws, f"B{fila}", texto, "txt", negrita=True)
+        cabecera(ws, fila + 1, [primera, *FIJ, "Promedio 2027", "Promedio 2028"], 2)
 
-    seccion(ws, 26, "", 9); pon(ws, "B26", "Componentes de la cuenta, $", "txt", negrita=True)
-    cabecera(ws, 27, ["Tu escenario", *FIJ, "Peso 2028", "Dif. vs base 2028, $"], 2)
-    for k in range(9):
-        r, s = 28 + k, 181 + k
-        pon(ws, f"B{r}", f"=Base!A{s}", "calc", None, k == 8)
-        for j, c in enumerate("CDEF"): pon(ws, f"{c}{r}", "=" + sem("Escenario", s, j), "link", "#,##0;-#,##0;-", k == 8)
-        pon(ws, f"G{r}", f"=SUM(E{r}:F{r})/SUM($E$36:$F$36)", "calc", "0%")
-        pon(ws, f"H{r}", f"=AVERAGE(E{r}:F{r})-AVERAGE({sem('Base', s, 2)},{sem('Base', s, 3)})", "calc", "#,##0;-#,##0;-")
+    # nombre de cada escenario, según las celdas amarillas
+    nombre = {h: f'="Dólar "&TEXT({c}$6,"+0.0%;-0.0%;0%")&IF({c}$5=0,"",", Brent "&TEXT({c}$5,"+0.0%;-0.0%"))' for h, c in zip(ESC, "CDE")}
+    tabla(16, '="Cuenta mensual en "&C10&", "&TEXT(C12,"0")&" kWh, $"&IF(C14>0," (con IVA)"," (sin IVA)")', "Promedio del período")
+    for r, h in zip(range(18, 22), ["Base", *ESC]):
+        pon(ws, f"B{r}", "Base" if h == "Base" else nombre[h], "txt", negrita=h == "Base")
+        for j, c in enumerate("CDEF"): pon(ws, f"{c}{r}", "=" + sem(h, 189, j), "link", "#,##0", h == "Base")
+        pon(ws, f"G{r}", f"=AVERAGE(C{r}:D{r})", "calc", "#,##0", h == "Base"); pon(ws, f"H{r}", f"=AVERAGE(E{r}:F{r})", "calc", "#,##0", h == "Base")
+    for r0, t, f, fmt in ((23, "Diferencia con la base, %", "={c}{r}/{c}$18-1", "+0.0%;-0.0%;0.0%"),
+                          (29, "Diferencia con la base, $ al mes", "={c}{r}-{c}$18", "+#,##0;-#,##0;0")):
+        tabla(r0, t, "Escenario")
+        for k in range(3):
+            q = r0 + 2 + k
+            pon(ws, f"B{q}", f"=B{19+k}", "calc")
+            for c in "CDEFGH": pon(ws, f"{c}{q}", f.format(c=c, r=19 + k), "calc", fmt, r0 == 23)
 
-    seccion(ws, 38, "", 9); pon(ws, "B38", "Drivers y alertas", "txt", negrita=True)
-    cabecera(ws, 39, ["Tu escenario", *FIJ], 2)
-    for k, (t, s, fmt) in enumerate((("Dólar de la fijación, $", 31, "#,##0"), ("Brent 6 meses, US$/bbl", 29, "0.0"), ("Carbón 6 meses, US$/t", 28, "0.0"),
-                                     ("CPI 6 meses", 27, "0.0"), ("Precio promedio de los contratos, US$/MWh", 45, "0.0"),
-                                     ("Cargo MPC, $/kWh", 55, "0.0"), ("Dólar promedio 12 meses, $", 64, "#,##0"))):
-        r = 40 + k; pon(ws, f"B{r}", t, "txt")
-        for c, d in zip("CDEF", "DEFG"): pon(ws, f"{c}{r}", f"=Escenario!{d}{s}", "link", fmt)
-    pon(ws, "B47", "¿Podría la CNE ajustar el cargo MPC por el dólar? Escenario", "txt", negrita=True)
-    pon(ws, "B48", "¿Y en la base?", "txt", negrita=True)
-    for r, h in ((47, "Escenario"), (48, "Base")):
-        for c, d in zip("CDEF", "DEFG"):
-            pon(ws, f"{c}{r}", f'=IF(OR({h}!{d}64>{h}!{d}65,{h}!{d}64<874.67*0.9),"SÍ","no")', "calc", None, True); ws[f"{c}{r}"].alignment = Alignment(horizontal="right")
-    ws.conditional_formatting.add("C47:F48", CellIsRule(operator="equal", formula=['"SÍ"'], font=Font(color="FFFFFF", bold=True), fill=CAB))
-    pon(ws, "B49", "Ley 21.667: se activa si el dólar promedio de 12 meses se aleja más de 10% de 874,67 (umbral 962). El modelo avisa, pero no recalcula el cargo.", "nota")
+    tabla(35, "Variación respecto del semestre anterior, %", "Escenario")
+    for k, h in enumerate(["Base", *ESC]):
+        r, s = 37 + k, 18 + k
+        pon(ws, f"B{r}", f"=B{s}", "calc")
+        pon(ws, f"C{r}", f'=IF(AND($C$10="Santiago",$C$12=180),C{s}/(Validacion!$C$33*(1+$C$14))-1,"n.d.")', "calc", "+0.0%;-0.0%;0.0%")
+        ws[f"C{r}"].alignment = Alignment(horizontal="right")
+        for c, a in zip("DEF", "CDE"): pon(ws, f"{c}{r}", f"={c}{s}/{a}{s}-1", "calc", "+0.0%;-0.0%;0.0%")
+        pon(ws, f"H{r}", f"=H{s}/G{s}-1", "calc", "+0.0%;-0.0%;0.0%")
+    pon(ws, "B41", "Ene-Jun 2027 se compara con la tarifa de dic-2026 (solo Santiago con 180 kWh). Promedio 2028 se compara con el promedio 2027.", "nota")
 
-    seccion(ws, 50, "", 9); pon(ws, "B50", "Impacto en el IPC (aproximado)", "txt", negrita=True)
-    cabecera(ws, 51, ["Cuenta promedio del SEN", *FIJ, "Promedio 2027", "Promedio 2028"], 2)
-    for r, t, h in ((52, "Base, $", "Base"), (53, "Tu escenario, $", "Escenario")):
-        pon(ws, f"B{r}", t, "txt")
-        for j, c in enumerate("CDEF"): pon(ws, f"{c}{r}", "=" + sem(h, 178, j), "link", "#,##0")
+    tabla(43, "Incidencia en el nivel del IPC, puntos porcentuales (cuenta promedio aproximada del SEN)", "Escenario")
+    for k, h in enumerate(ESC):
+        r = 45 + k; pon(ws, f"B{r}", f"=B{19+k}", "calc")
+        for j, c in enumerate("CDEF"): pon(ws, f"{c}{r}", f"=100*$C$48*({sem(h, 178, j)}/{sem('Base', 178, j)}-1)", "calc", "+0.00;-0.00;0.00", True)
+        for c, y in (("G", 0), ("H", 1)):
+            an = lambda x: f"AVERAGE({x}!${L(P0+12*y)}$178:${L(P0+12*y+11)}$178)"  # noqa: E731
+            pon(ws, f"{c}{r}", f"=100*$C$48*({an(h)}/{an('Base')}-1)", "calc", "+0.00;-0.00;0.00", True)
+    pon(ws, "B48", "Peso de la electricidad en la canasta 2023", "nota"); pon(ws, "C48", P.PESO_IPC_ELECTRICIDAD, "dato", "0.00%")
+
+    tabla(50, "Dólar con que se fija la tarifa, $", "Escenario")
+    for k, h in enumerate(["Base", *ESC]):
+        r = 52 + k; pon(ws, f"B{r}", f"=B{18+k}", "calc")
+        for c, d in zip("CDEF", "DEFG"): pon(ws, f"{c}{r}", f"={h}!{d}31", "link", "#,##0")
         pon(ws, f"G{r}", f"=AVERAGE(C{r}:D{r})", "calc", "#,##0"); pon(ws, f"H{r}", f"=AVERAGE(E{r}:F{r})", "calc", "#,##0")
-    pon(ws, "B54", "Diferencia, %", "txt"); pon(ws, "B55", "Incidencia en el nivel del IPC, pp", "txt")
-    for c in "CDEFGH":
-        pon(ws, f"{c}54", f"={c}53/{c}52-1", "calc", "0.0%;-0.0%;0.0%", True); pon(ws, f"{c}55", f"=100*{c}54*$C$56", "calc", "0.00;-0.00;0.00", True)
-    pon(ws, "B56", "Peso de la electricidad en la canasta 2023", "txt"); pon(ws, "C56", P.PESO_IPC_ELECTRICIDAD, "dato", "0.00%")
 
-    ch = LineChart(); ch.title = "Cuenta mensual: base y tu escenario ($)"; ch.height, ch.width = 8.5, 26
-    ch.style = 2
-    for hoja, col in (("Base", "7F7F7F"), ("Escenario", ROJO)):
-        s = Reference(ws.parent[hoja], min_col=P0, max_col=P0 + 23, min_row=189)
-        x = Series(s, title="Base" if hoja == "Base" else "Tu escenario"); x.graphicalProperties.line.solidFill = col
-        x.graphicalProperties.line.width = 28000; x.smooth = False; ch.series.append(x)
-    ch.set_categories(Reference(ws.parent["Base"], min_col=P0, max_col=P0 + 23, min_row=8))
-    ch.x_axis.number_format = "mmm-yy"; ch.x_axis.tickLblSkip = 3; ch.y_axis.number_format = "#,##0"
-    ch.x_axis.tickLblPos = "low"
-    _ejes(ch); ws.add_chart(ch, "B59")
-    bc = BarChart(); bc.type = "col"; bc.grouping = "stacked"; bc.overlap = 100; bc.title = "Componentes de la cuenta en tu escenario ($)"
-    bc.height, bc.width = 8.5, 26; bc.gapWidth = 60
-    bc.add_data(Reference(ws, min_col=2, max_col=6, min_row=28, max_row=35), titles_from_data=True, from_rows=True)
-    bc.set_categories(Reference(ws, min_col=3, max_col=6, min_row=27))
-    for s, col in zip(bc.series, (ROJO, "7A0000", "F4A6A6", "404040", "7F7F7F", "BFBFBF", "D9D9D9", "E8E8E8")): s.graphicalProperties.solidFill = col
-    bc.y_axis.number_format = "#,##0"; _ejes(bc); ws.add_chart(bc, "B78")
+    seccion(ws, 57, "", 8); pon(ws, "B57", "¿El dólar permitiría a la CNE ajustar el cargo por la deuda del congelamiento (MPC)?", "txt", negrita=True)
+    cabecera(ws, 58, ["Escenario", *FIJ], 2)
+    for k, h in enumerate(["Base", *ESC]):
+        r = 59 + k; pon(ws, f"B{r}", f"=B{18+k}", "calc")
+        for c, d in zip("CDEF", "DEFG"):
+            pon(ws, f"{c}{r}", f'=IF(OR({h}!{d}64>{h}!{d}65,{h}!{d}64<874.67*0.9),"SÍ","no")', "calc", None, True)
+            ws[f"{c}{r}"].alignment = Alignment(horizontal="right")
+    ws.conditional_formatting.add("C59:F62", CellIsRule(operator="equal", formula=['"SÍ"'], font=Font(color="FFFFFF", bold=True), fill=CAB))
+    pon(ws, "B63", "Ley 21.667: se activa si el dólar promedio de 12 meses se aleja más de 10% de 874,67 (sobre 962 o bajo 787). El modelo avisa, pero no recalcula el cargo.", "nota")
+
+    seccion(ws, 65, "", 8); pon(ws, "B65", "Componentes de la cuenta, promedio 2028, $", "txt", negrita=True)
+    cabecera(ws, 66, ["Componente", "Base", None, None, None, "Peso en la base"], 2)
+    for c, k in zip("DEF", range(3)):
+        x = ws[f"{c}66"]; x.value = f"=B{19+k}"
+    for k in range(9):
+        r, s = 67 + k, 181 + k
+        pon(ws, f"B{r}", f"=Base!A{s}", "calc", None, k == 8)
+        for c, h in zip("CDEF", ["Base", *ESC]):
+            pon(ws, f"{c}{r}", f"=AVERAGE({h}!${L(P0+12)}${s}:${L(P0+23)}${s})", "link", "#,##0", k == 8)
+        pon(ws, f"G{r}", f"=C{r}/C$75", "calc", "0%")
+
+    hojas = ws.parent
+    ch = LineChart(); ch.title = "Cuenta mensual por escenario ($)"; ch.height, ch.width = 9, 27; ch.style = 2
+    for k, (h, col) in enumerate(zip(["Base", *ESC], ["7F7F7F", *COLOR_ESC])):
+        x = Series(Reference(hojas[h], min_col=P0, max_col=P0 + 23, min_row=189), title_from_data=False)
+        x.tx = SeriesLabel(strRef=StrRef(f"Panel!$B${18+k}"))
+        x.graphicalProperties.line.solidFill = col; x.graphicalProperties.line.width = 28000; x.smooth = False
+        ch.series.append(x)
+    ch.set_categories(Reference(hojas["Base"], min_col=P0, max_col=P0 + 23, min_row=8))
+    ch.x_axis.number_format = "mmm-yy"; ch.x_axis.tickLblSkip = 3; ch.x_axis.tickLblPos = "low"; ch.y_axis.number_format = "#,##0"
+    _ejes(ch); ws.add_chart(ch, "B78")
+    bc = BarChart(); bc.type = "col"; bc.grouping = "clustered"; bc.title = "Cambio de la cuenta respecto de la base (%)"
+    bc.height, bc.width = 9, 27; bc.gapWidth = 60
+    bc.add_data(Reference(ws, min_col=2, max_col=6, min_row=25, max_row=27), titles_from_data=True, from_rows=True)
+    bc.set_categories(Reference(ws, min_col=3, max_col=6, min_row=24))
+    for s, col in zip(bc.series, COLOR_ESC): s.graphicalProperties.solidFill = col; s.invertIfNegative = False
+    bc.dataLabels = DataLabelList(); bc.dataLabels.showVal = True
+    for a in ("showSerName", "showCatName", "showLegendKey", "showPercent"): setattr(bc.dataLabels, a, False)
+    bc.x_axis.tickLblPos = "low"; bc.y_axis.number_format = "0%"; _ejes(bc); ws.add_chart(bc, "B98")
     ws.freeze_panes = "A4"
     ws.sheet_properties.tabColor = ROJO
 
@@ -619,18 +643,22 @@ def _ejes(ch):
 
 def hoja_comunas(wb, b):
     ws = wb.create_sheet("Comunas")
-    titulo(ws, "Resultados por comuna", "Cuenta mensual con el consumo e IVA elegidos en Panel. Promedio de cada año.")
-    cabecera(ws, 4, ["Comuna", "Distribuidora", "Base 2027", "Base 2028", "Escenario 2027", "Escenario 2028", "Dif. 2027", "Dif. 2028", "Solo Brent 2028", "Solo dólar 2028"])
-    ws.row_dimensions[4].height = 30
+    titulo(ws, "Resultados por comuna", "Cuenta mensual con el consumo e IVA elegidos en Panel. Diferencias respecto de la base.")
+    cabecera(ws, 5, ["Comuna", "Distribuidora", "Base 2027, $", "Base 2028, $"] + [None] * 6)
+    for c0, y in (("E", 2027), ("H", 2028)):
+        pon(ws, f"{c0}4", f"Diferencia promedio {y}", "txt", negrita=True)
+        for k in range(3): ws.cell(5, ord(c0) - 64 + k).value = f"=Panel!B{19+k}"
+    ws.row_dimensions[5].height = 42
     for i, x in enumerate(P.COMUNAS):
-        r, s = 5 + i, b["cta"] + i
+        r, s = 6 + i, b["cta"] + i
         pon(ws, f"A{r}", x[0], "txt"); pon(ws, f"B{r}", P.NOMBRE_POOL[x[1]].split(" (")[0], "txt")
         an = lambda h, y: f"AVERAGE({h}!${L(P0+12*y)}${s}:${L(P0+12*y+11)}${s})"  # noqa: E731
-        for c, h, y in (("C", "Base", 0), ("D", "Base", 1), ("E", "Escenario", 0), ("F", "Escenario", 1)): pon(ws, f"{c}{r}", "=" + an(h, y), "link", "#,##0")
-        pon(ws, f"G{r}", f"=E{r}/C{r}-1", "calc", "0.0%;-0.0%;0.0%", True); pon(ws, f"H{r}", f"=F{r}/D{r}-1", "calc", "0.0%;-0.0%;0.0%", True)
-        pon(ws, f"I{r}", f"={an('Solo_Brent', 1)}/D{r}-1", "calc", "0.0%;-0.0%;0.0%"); pon(ws, f"J{r}", f"={an('Solo_Dolar', 1)}/D{r}-1", "calc", "0.0%;-0.0%;0.0%")
-    pon(ws, f"A{6+len(P.COMUNAS)}", "No incluye Aysén ni Magallanes: son sistemas medianos con costos propios. El límite de invierno y otras opciones tarifarias tampoco están modelados.", "nota")
-    anchos(ws, {"A": 16, "B": 20, **{c: 13 for c in "CDEFGHIJ"}}); ws.freeze_panes = "C5"
+        for c, y in (("C", 0), ("D", 1)): pon(ws, f"{c}{r}", "=" + an("Base", y), "link", "#,##0")
+        for k, h in enumerate(ESC):
+            for c0, y, d in (("E", 0, "C"), ("H", 1, "D")):
+                pon(ws, f"{chr(ord(c0)+k)}{r}", f"={an(h, y)}/{d}{r}-1", "calc", "+0.0%;-0.0%;0.0%")
+    pon(ws, f"A{7+len(P.COMUNAS)}", "No incluye Aysén ni Magallanes: son sistemas medianos con costos propios. El límite de invierno y otras opciones tarifarias tampoco están modelados.", "nota")
+    anchos(ws, {"A": 16, "B": 20, **{c: 13 for c in "CDEFGHIJ"}}); ws.freeze_panes = "C6"
 
 
 def hoja_sens(wb):
@@ -654,7 +682,7 @@ def hoja_sens(wb):
                 c, r = L(2 + k), r0 + 2 + a
                 pon(ws, f"{c}{r}", f"=${col}$6*$A{r}/10%+${col}$7*{c}${r0+1}/10%+(${col}$8-${col}$6-${col}$7)*$A{r}*{c}${r0+1}/1%", "calc", "0.0%;-0.0%;0.0%")
         ws.conditional_formatting.add(f"B{r0+2}:H{r0+8}", ColorScaleRule(start_type="min", start_color="9DC3E6", mid_type="num", mid_value=0, mid_color="FFFFFF", end_type="max", end_color="F4A6A6"))
-    pon(ws, "A35", "Las tablas extienden en línea recta los tres casos de +10%. Para shocks grandes o que cambien el tope del 5%, usa el escenario de Panel, que recalcula todo.", "nota")
+    pon(ws, "A35", "Las tablas extienden en línea recta los tres casos de +10%. Para shocks grandes o que cambien el tope del 5%, usa los escenarios de Panel, que recalculan todo.", "nota")
 
 
 def hoja_valida(wb, filas, R):
@@ -713,8 +741,8 @@ def hoja_fuentes(wb):
     titulo(ws, "Cómo funciona y de dónde sale cada dato")
     anchos(ws, {"A": 34, "B": 120})
     f = [("Colores", "Azul: dato o supuesto. Amarillo: editable. Negro: fórmula. Verde: vínculo a otra hoja."),
-         ("Ejemplo", "Brent +20% y dólar +5% desde julio de 2027: en Panel, C5 = 20%, C6 = 5%, C7 = 01-07-2027."),
-         ("Hojas", "Panel (palancas y resultados), Comunas, Sensibilidad, Supuestos, Sendas, Contratos, Parametros, Datos, Validacion. Las grises son el cálculo."),
+         ("Ejemplo", "Escenario 3 con dólar +15% y Brent +20%, desde julio de 2027: en Panel, E6 = 15%, E5 = 20% y C7 = 01-07-2027."),
+         ("Hojas", "Panel (tres escenarios de dólar y resumen), Comunas, Sensibilidad, Supuestos, Sendas, Contratos, Parametros, Datos, Validacion. Las grises son el cálculo."),
          ("Cuenta BT1a", "Cargo fijo + kWh × (energía × pérdidas + potencia + distribución + transmisión + servicio público) + IVA."),
          ("Energía", "Los contratos están en US$ y se indexan con promedios de 6 meses. Enero usa índices de feb-jul y dólar de abr-sep; julio usa índices de ago-ene y dólar de oct-mar."),
          ("Tope del 5%", "Ninguna distribuidora puede superar en más de 5% el precio promedio del sistema; el resto financia la diferencia (art. 157). Está modelado."),
@@ -759,8 +787,8 @@ def armar(ruta, idx, tc_m, ipc_m, base, conservar=True):
     CT, V, CAL = hoja_contratos(wb, vol)
     pn, DXF, CF = hoja_parametros(wb)
     b = None
-    for h, t, dB, dT in (("Base", "Escenario base (sin shock)", 0, 0), ("Escenario", "Tu escenario", "=Panel!$C$5", "=Panel!$C$6"),
-                         ("Solo_Brent", "Solo el shock de Brent", "=Panel!$C$5", 0), ("Solo_Dolar", "Solo el shock de dólar", 0, "=Panel!$C$6"),
+    for h, t, dB, dT in (("Base", "Escenario base (sin shock)", 0, 0),
+                         *((e, f"Escenario {k+1} de Panel", f"=Panel!${c}$5", f"=Panel!${c}$6") for k, (e, c) in enumerate(zip(ESC, "CDE"))),
                          ("S_Brent10", "Sensibilidad: Brent +10%", .1, 0), ("S_Dolar10", "Sensibilidad: dólar +10%", 0, .1), ("S_Ambos10", "Sensibilidad: ambos +10%", .1, .1)):
         b = hoja_calculo(wb, h, t, dB, dT, n, pn, R, CT, V, CAL, DXF, CF)
     hoja_comunas(wb, b); hoja_sens(wb); hoja_valida(wb, filas, R); hoja_fuentes(wb)
@@ -771,8 +799,8 @@ def armar(ruta, idx, tc_m, ipc_m, base, conservar=True):
     defecto = {c.coordinate: c.value for f in wb["Supuestos"].iter_rows() for c in f if c.fill.fgColor.rgb == "00FFFF00"}
     for celda in ("B18", "B20", "B27", "B28", "B29", "B30", "B31", "C35", "D35", "E35", "C36", "D36", "E36", "B15", "B39", "B41"):
         if celda in cambios and cambios[celda] != defecto.get(celda): wb["Supuestos"][celda].value = cambios[celda]
-    orden = ["Leeme", "Panel", "Comunas", "Sensibilidad", "Supuestos", "Sendas", "Contratos", "Parametros", "Datos", "Validacion", "Base", "Escenario", "Solo_Brent",
-             "Solo_Dolar", "S_Brent10", "S_Dolar10", "S_Ambos10"]
+    orden = ["Leeme", "Panel", "Comunas", "Sensibilidad", "Supuestos", "Sendas", "Contratos", "Parametros", "Datos", "Validacion", "Base", *ESC,
+             "S_Brent10", "S_Dolar10", "S_Ambos10"]
     wb._sheets = [wb[h] for h in orden]; wb.active = 1
     for ws in wb:
         ws.sheet_view.tabSelected = ws.title == "Panel"; ws.sheet_view.zoomScale = 90
