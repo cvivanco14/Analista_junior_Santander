@@ -1472,6 +1472,8 @@ class ModeloC:
       series cortas);
     * predicción directa multi-período (Chevillon y Hendry, 2005): para el horizonte h todos los rezagos van de h a
       h+4 (y 12, 13 si ≥ h), así no hace falta proyectar las variables exógenas;
+    * restricción por grupo económico (GRUPOS_C): cada componente solo usa los bloques y variables macro de su grupo
+      (alimentos, energía, bienes, servicios), como el juicio que acompaña a la selección en el BCCh;
     * selección general-a-específico (aproximación de Autometrics, que solo existe en OxMetrics): se parte del modelo
       general y se elimina, de a una, la variable con menor |t| hasta que todas tienen |t| ≥ T_CRIT;
     * datos atípicos: saturación de impulsos simplificada (IIS): dummies para los meses con residuo estandarizado
@@ -1488,7 +1490,7 @@ class ModeloC:
     MACRO = {"imacec": "imacec_sa", "desempleo": "desempleo_sa", "remuneraciones": "rem_nom", "dolar": "tcn",
              "wti": "wti", "brent": "brent", "fao": "fao"}
 
-    def __init__(self, base, restringir=False):
+    def __init__(self, base, restringir=True):
         self.base = base
         self.restringir = restringir
         self.H = (H_FIN - base.T).n
@@ -3311,7 +3313,13 @@ def construir_minuta_modelos(R, destino=None):
           "tabla 2 (Imacec, desempleo, remuneraciones en lugar del CMO, dólar, WTI, Brent y FAO); faltan TPM, Fed Funds, "
           "precios externos y producción industrial global. <b>(iii) Selección:</b> Autometrics (OxMetrics) no existe en "
           "Python; se aproxima con eliminación hacia atrás por |t| al 1% y saturación de impulsos simplificada (no se "
-          "implementan SIS ni la predicción robustificada). <b>(iv) Agregación:</b> los componentes se cuadran con las "
+          "implementan SIS ni la predicción robustificada). Para suplir el juicio que en el BCCh acompaña a la "
+          "selección, los candidatos se restringen por grupo económico (GRUPOS_C): los alimentos solo usan bloques de "
+          "alimentos, FAO, dólar, petróleo, Imacec y desempleo; la energía, electricidad, combustibles, petróleo, dólar "
+          "y FAO; los bienes, sus bloques, dólar, Imacec, desempleo y WTI; los servicios, sus bloques, remuneraciones, "
+          "Imacec, desempleo y el IPC rezagado (indexación). Los agregados amplios no se restringen. Fuera de muestra "
+          "(2022-2026) esto reduce el error del IPC central en todos los horizontes (h=12: 1,88 a 1,77 pp). "
+          "<b>(iv) Agregación:</b> los componentes se cuadran con las "
           "proyecciones directas del IPC SAE y de los alimentos (la energía queda con sus propios modelos y el nowcast "
           "de ENAP); cada subclase toma la variación de su componente (hojas Bloques y Proy_mm Modelo del Excel) y "
           "Proy_mm Juicio permite ajustes por subclase."),

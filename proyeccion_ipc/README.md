@@ -90,7 +90,10 @@ regenera en cada corrida) explica los tres y compara los principales agregados y
   propios (1-5, 12, 13), estacionalidad, rezagos de los demás componentes y de variables macro (Imacec, desempleo,
   remuneraciones, dólar, WTI, Brent, FAO); predicción directa (un modelo por horizonte); selección
   general-a-específico al 1% (aproximación de Autometrics) y saturación de impulsos simplificada. Las series que parten
-  en 2018 usan un modelo general más chico. Los componentes se cuadran con las proyecciones directas del IPC SAE y de
+  en 2018 usan un modelo general más chico. Los candidatos se restringen por grupo económico (`GRUPOS_C`: alimentos,
+  energía, bienes y servicios, cada uno con sus bloques y variables macro; servicios también con el IPC rezagado por
+  indexación); los agregados amplios no se restringen. Fuera de muestra (orígenes ene-22 a sep-26) la restricción
+  baja el RMSE del IPC central de 0,38 a 0,35 pp a 1 mes y de 1,88 a 1,77 pp a 12 meses. Los componentes se cuadran con las proyecciones directas del IPC SAE y de
   los alimentos (Hendry y Hubrich; la energía no se cuadra) y cada subclase toma la variación de su componente;
   gasolina, diésel y parafina quedan en el nowcast. `Base_Proyecciones_IPC.xlsx` replica exactamente el Modelo C.
 - **Modelo A (referencia)**: 11 bloques de la partición SV/volátiles (Carlomagno, Fornero y Sansone), cuatro ecuaciones
