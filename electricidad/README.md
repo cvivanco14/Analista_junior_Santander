@@ -23,6 +23,10 @@ Al regenerar se conservan las palancas de `Panel`, las sendas propias y los supu
 la EEE y de la EIA (dólar, Brent 2027, inflación de Chile): para esos, escribir la senda propia en la hoja `Sendas`.
 El libro queda sin valores hasta abrirlo en Excel, que lo calcula solo.
 
+**Shock de dólar:** se aplica al promedio de los 6 meses que usa cada fijación (julio 2027, enero y julio 2028), respecto
+del mismo promedio en la base. Como oct-dic 2026 ya pasó, en julio 2027 todo el ajuste recae en ene-mar 2027.
+**IPC:** incidencia = peso 2023 × cambio del índice de electricidad / IPC del mes anterior; el último índice va en `INDICE_IPC_ELEC`.
+
 **Ventanas:** la fijación de enero usa índices de feb-jul y dólar de abr-sep; la de julio, índices de ago-ene y dólar de
 oct-mar. **Límites:** no modela reliquidaciones, el VAD 2024-2028 (en trámite), los sistemas medianos ni el límite de
 invierno. El horizonte es fijo (ene-2027 a dic-2028): al publicarse la fijación de julio de 2027 hay que recalibrar.

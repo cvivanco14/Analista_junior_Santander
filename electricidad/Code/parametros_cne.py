@@ -129,3 +129,5 @@ DIC26 = dict(pe=126.869, pp=11059.00, fetr=.2431, ctx=7.242 + 9.976, t=.27)
 # --- CPI-U EE.UU. mensual (BLS). Desde ago-2026; antes se usan los promedios publicados por la CNE --------------------
 CPI_US = {"2026-08": 334.980, "2026-09": 336.940, "2026-10": 337.511, "2026-11": 336.040}
 PESO_IPC_ELECTRICIDAD = .0220959      # canasta 2023, INE
+INDICE_IPC_ELEC = 176.31              # suministro de electricidad, octubre 2026 (INE, 2023=100; Base_IPC.xlsx de la minuta)
+VAR_ENE27 = -.044                     # cambio de las cuentas en enero de 2027, promedio de 13 regiones (Revista Electricidad)
