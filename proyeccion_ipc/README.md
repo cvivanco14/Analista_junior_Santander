@@ -1,12 +1,12 @@
-# Proyección del IPC (modelos, nowcast, Excel y reporte)
+# Proyección del IPC (modelos, Excel y reporte)
 
 Descarga el IPC base 2023 del INE (283 productos y 172 subclases) y las variables macro y de expectativas de la BDE,
-proyecta la inflación hasta diciembre de 2027 con dos modelos y un nowcast de combustibles, los evalúa fuera de
+proyecta la inflación hasta diciembre de 2027 con tres modelos (central: Modelo C), los evalúa fuera de
 muestra y genera un Excel autocontenido con fórmulas y un reporte HTML (formato de `Apuntes_IPC_Chile.html`).
 
 | Carpeta | Contenido |
 |---|---|
-| `Code/` | `proyeccion_ipc.py`: un solo script con todo el flujo (descargas, base, modelos, nowcast, evaluación, Excel y reporte). |
+| `Code/` | `proyeccion_ipc.py`: un solo script con todo el flujo (descargas, base, modelos, evaluación, Excel y reporte). |
 | `Inputs/` | Insumos fijos: `IPC_2023_Automatizado_v2.xlsx` (historia 2018-2022 de productos y 1998-2017 de bloques), `matriz_productos.csv` (clasificación sin volátiles / volátiles), `difusion_historica.csv` y `Apuntes_IPC_Chile.html` (plantilla del reporte). |
 | `Inputs/INE/` | Excel del INE (`ipc_base2023.xlsx`, `ipc_referencial_2023.xlsx`, `analiticos_base2023.xlsx`); se reemplazan en cada corrida. |
 | `Inputs/BDE/` | Series de la BDE (`bde_mensual.csv`, `bde_diario.csv`, `catalogo_bde.csv`); se reemplazan en cada corrida. |
@@ -71,14 +71,13 @@ mismo de la Minuta IPC (macro `minuta_ipc/Code/LanzadorIPC.bas`, con `Actualizar
 4. Variable opcional `PYTHON_IPC`: ruta de `python.exe` para el botón, si no está en las ubicaciones habituales de
    Anaconda.
 
-Para el nowcast de alimentos conviene descargar varias veces en el mes: cada día con descarga queda como una foto en
-`Inputs/Supermercados/AAAA-MM-DD.csv` (los HTML se borran al procesarlos). La tabla de precios ENAP está escrita en el
-script (`ENAP_INFORMES`): se agrega una fila por informe semanal.
+Para la referencia de supermercados conviene descargar varias veces en el mes: cada día con descarga queda como una
+foto en `Inputs/Supermercados/AAAA-MM-DD.csv` (los HTML se borran al procesarlos).
 
 ## Modelos
 
 **Proyección central = Modelo C (Carlomagno y Torres, 2020: "Uso de modelos econométricos para la proyección de
-inflación en el Banco Central de Chile") con nowcast de combustibles.** Los modelos A y B quedan como referencia en
+inflación en el Banco Central de Chile").** Los modelos A y B quedan como referencia en
 `Outputs/Proyeccion_IPC_completo.xlsx`. La minuta `Outputs/Minuta_Modelos_IPC_<mes>.pdf` (formato Santander, se
 regenera en cada corrida) explica los tres y compara los principales agregados y sus errores fuera de muestra.
 
@@ -94,28 +93,27 @@ regenera en cada corrida) explica los tres y compara los principales agregados y
   energía, bienes y servicios, cada uno con sus bloques y variables macro; servicios también con el IPC rezagado por
   indexación); los agregados amplios no se restringen. Fuera de muestra (orígenes ene-22 a sep-26) la restricción
   baja el RMSE del IPC central de 0,38 a 0,35 pp a 1 mes y de 1,88 a 1,77 pp a 12 meses. Los componentes se cuadran con las proyecciones directas del IPC SAE y de
-  los alimentos (Hendry y Hubrich; la energía no se cuadra) y cada subclase toma la variación de su componente;
-  gasolina, diésel y parafina quedan en el nowcast. `Base_Proyecciones_IPC.xlsx` replica exactamente el Modelo C.
+  los alimentos (Hendry y Hubrich; la energía no se cuadra) y cada subclase toma la variación de su componente.
+  `Base_Proyecciones_IPC.xlsx` replica exactamente el Modelo C.
 - **Modelo A (referencia)**: 11 bloques de la partición SV/volátiles (Carlomagno, Fornero y Sansone), cuatro ecuaciones
   por bloque ancladas a expectativas (estacional, AR, impulsores macro y corrección de error de tendencias comunes por
   pares, Carlomagno y Espasa), combinadas por su error fuera de muestra.
 - **Modelo B (referencia)**: una ecuación por cada una de las 172 subclases, anclada a expectativas, con corrección de
   error frente a su bloque cuando el test lo acepta.
-- **Nowcast**: precio diario de gasolina y diésel reconstruido con los informes semanales de ENAP (tabla
-  `ENAP_INFORMES` al inicio del script; agregar cada informe nuevo) y el escenario vigente (`ENAP_ESCENARIOS`).
+- **Sin nowcast de combustibles**: el script no tiene nowcast ni toca la hoja `Nowcast_ENAP` del libro (la maneja el
+  usuario); para llevar un nowcast a la proyección, usar `Proy_mm Juicio`.
 
 ## Hojas de Base_Proyecciones_IPC.xlsx
 
 **Cada mes se pegan solo las hojas con datos y supuestos** (`HOJAS_MENSUALES`): `Velocidad`, `Resumen_Proyecciones`,
-`Bloques`, `Proy_mm Modelo`, `Proy_mm`, `Nowcast_ENAP`, `Supermercados` y `Macro_BDE`; y se escriben celda a celda los
+`Bloques`, `Proy_mm Modelo`, `Proy_mm`, `Supermercados` y `Macro_BDE`; y se escriben celda a celda los
 meses publicados de `Indices` y `Productos`.
 
 Proyección por subclase en tres hojas (mismas columnas que `Indices`):
 
 - `Bloques`: variación m/m del Modelo C de los 34 componentes (amarillo, editables; meses publicados = efectivo) y,
   como referencia, la proyección directa de los 17 agregados y los 3 de interés.
-- `Proy_mm Modelo`: cada subclase = su componente en `Bloques` (fórmula). Gasolina y diésel enlazados a
-  `Nowcast_ENAP`; parafina con la regla del INE (verde).
+- `Proy_mm Modelo`: cada subclase = su componente en `Bloques` (fórmula).
 - `Proy_mm Juicio`: ajustes por subclase en pp de variación m/m (parte en cero). **No se reemplaza** en la
   actualización mensual: solo se pega si falta o si cambia la estructura de meses.
 - `Proy_mm` = `Proy_mm Modelo` + `Proy_mm Juicio` en los meses proyectados; efectivo en los publicados.
@@ -138,19 +136,17 @@ Hojas agregadas al estilo del Excel automatizado:
 
 Libro autocontenido con fórmulas: `Matriz` (283 productos) → `Subclases` (pesos con SUMIF) → `Indices`
 (historia + proyección = índice anterior × (1 + `Proy_mm`)) → `Agregados`, `Var_mm`, `Var_12m`, `Incidencias`,
-`Difusion` y `Resumen`. Las celdas amarillas de `Bloques`, `Proy_mm Juicio` y `Nowcast_ENAP` son supuestos editables; gasolina y diésel
-de nov-dic están enlazados al nowcast. Si hay LibreOffice instalado, el script deja el libro recalculado; Excel lo
+`Difusion` y `Resumen`. Las celdas amarillas de `Bloques` y `Proy_mm Juicio` son supuestos editables. Si hay LibreOffice instalado, el script deja el libro recalculado; Excel lo
 recalcula al abrirlo.
 
 ## Precios de supermercados (referencia)
 
-No entran en la proyección central (que solo usa el nowcast de combustibles); se registran en la hoja `Supermercados`.
+No entran en la proyección central; se registran en la hoja `Supermercados`.
 
 Cada corrida (o `--solo-scraping`) guarda en `Inputs/Supermercados/AAAA-MM-DD.csv` los precios online de Jumbo,
 Santa Isabel y Tottus para 34 productos de alimentos del IPC (~16% del IPC). La lista de búsquedas y filtros está en
 `CANASTA_SUPER`, al inicio de la sección de supermercados del script. Con fotos en dos meses seguidos se calcula,
-como el INE, un índice Jevons por producto (promedio mensual por SKU, relativo entre meses y media geométrica), que
-puede reemplazar a los modelos en esos productos (`nowcast_fijos_productos(..., supermercados=True)`). Mientras no haya dos meses completos, con al menos dos fotos del mes separadas por una semana se usa el
+como el INE, un índice Jevons por producto (promedio mensual por SKU, relativo entre meses y media geométrica). Mientras no haya dos meses completos, con al menos dos fotos del mes separadas por una semana se usa el
 *arrastre*: cuánto cambiaría el promedio del mes siguiente si los precios se quedaran en la última foto. Para que funcione hay que correr el scraping todos
 los días. Lider (cola queue-it) y Unimarc (bloqueo anti-bots) no permiten descargas automáticas, y ODEPA tiene un
 certificado TLS de una autoridad no reconocida.
