@@ -525,7 +525,11 @@ Private Sub PegarResultados(ByVal rutaNuevo As String, ByVal libro As Workbook)
         End With
         If previo > nf Then hd.Range(hd.Cells(nf + 1, 1), hd.Cells(previo, nc)).ClearContents
         ' fórmulas y valores (la propiedad Formula usa la sintaxis en inglés, igual en ambos libros)
-        hd.Range(hd.Cells(1, 1), hd.Cells(nf, nc)).Formula = FormulasConTexto(hs.Range(hs.Cells(1, 1), hs.Cells(nf, nc)))
+        ' las celdas del usuario que apuntan a su hoja MEPCO se conservan (no se reemplazan por las del script)
+        Dim fNueva As Variant
+        fNueva = FormulasConTexto(hs.Range(hs.Cells(1, 1), hs.Cells(nf, nc)))
+        If InStr(nuevas, "|" & hs.Name & "|") = 0 Then ConservarFormulasUsuario fNueva, hd.Range(hd.Cells(1, 1), hd.Cells(nf, nc))
+        hd.Range(hd.Cells(1, 1), hd.Cells(nf, nc)).Formula = fNueva
         If InStr(nuevas, "|" & hs.Name & "|") > 0 Then
             ' hoja nueva: formatos y anchos del libro de resultados
             hs.Range(hs.Cells(1, 1), hs.Cells(nf, nc)).Copy
@@ -551,6 +555,21 @@ Private Sub PegarResultados(ByVal rutaNuevo As String, ByVal libro As Workbook)
     Application.StatusBar = False
     Application.DisplayAlerts = True
     Application.ScreenUpdating = True
+End Sub
+
+Private Sub ConservarFormulasUsuario(ByRef f As Variant, ByVal rango As Range)
+    ' Deja en f las fórmulas del libro de trabajo que apuntan a la hoja MEPCO (las mantiene el usuario).
+    Dim prev As Variant, i As Long, j As Long
+    If rango.Cells.Count = 1 Then
+        ReDim prev(1 To 1, 1 To 1): prev(1, 1) = rango.Formula
+    Else
+        prev = rango.Formula
+    End If
+    For i = 1 To UBound(f, 1)
+        For j = 1 To UBound(f, 2)
+            If Left(prev(i, j), 1) = "=" And InStr(1, prev(i, j), "MEPCO", vbTextCompare) > 0 Then f(i, j) = prev(i, j)
+        Next j
+    Next i
 End Sub
 
 Private Function FormulasConTexto(ByVal rango As Range) As Variant
